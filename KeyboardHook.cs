@@ -387,12 +387,11 @@ namespace ZhuyinAutoFix
 
             bool capsLockOn = Win32Ime.IsCapsLockOn();
 
-            // CRITICAL:
-            // - Normally (CapsLock OFF), only monitor when active IME is positively in English mode!
-            // - When CapsLock is ON, Microsoft Bopomofo outputs ALL-CAPS English gibberish even in Chinese mode
-            //   (e.g. "W96J0 284EK 284" / "SU3CL3"), so monitor when CapsLock is ON as well!
+            // CRITICAL: Only monitor when active IME is positively in English mode!
+            // (On Windows 11, Microsoft Bopomofo in Chinese mode still types Chinese even with CapsLock ON;
+            //  ALL-CAPS gibberish like "W96J0 284EK 284" happens in English mode + CapsLock ON!)
             ImeState imeState = Win32Ime.GetForegroundImeState();
-            if (!capsLockOn && imeState != ImeState.EnglishMode)
+            if (imeState != ImeState.EnglishMode)
             {
                 _engine.Reset();
                 return CallNextHookEx(_kbHook, nCode, wParam, lParam);
