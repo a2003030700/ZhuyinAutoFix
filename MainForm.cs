@@ -166,7 +166,7 @@ namespace ZhuyinAutoFix
 
         private void InitializeUi()
         {
-            this.Text = "注音防亂碼自動切換工具 (ZhuyinAutoFix v" + AutoUpdater.CurrentVersion + ")";
+            this.Text = "注音防亂碼小幫手 (ZhuyinAutoFix v" + AutoUpdater.CurrentVersion + ")";
             this.Size = new Size(640, 720);
             this.MinimumSize = new Size(600, 670);
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -184,7 +184,7 @@ namespace ZhuyinAutoFix
 
             var lblTitle = new Label
             {
-                Text = "注音防亂碼自動切換工具  v" + AutoUpdater.CurrentVersion,
+                Text = "注音防亂碼小幫手  v" + AutoUpdater.CurrentVersion,
                 ForeColor = Color.White,
                 Font = new Font("Microsoft JhengHei UI", 13.5f, FontStyle.Bold),
                 AutoSize = true,
@@ -511,7 +511,7 @@ namespace ZhuyinAutoFix
             _trayIcon = new NotifyIcon
             {
                 Icon = _iconActive,
-                Text = "注音防亂碼自動切換工具 (監控中)",
+                Text = "注音防亂碼小幫手 (監控中)",
                 ContextMenuStrip = _trayMenu,
                 Visible = true
             };
@@ -591,7 +591,7 @@ namespace ZhuyinAutoFix
                     if (!_shownMinimizeHint)
                     {
                         _shownMinimizeHint = true;
-                        _trayIcon.ShowBalloonTip(2500, "注音防亂碼已在背景常駐",
+                        _trayIcon.ShowBalloonTip(2500, "注音防亂碼小幫手已在背景常駐",
                             "程式已縮到右下角系統匣繼續運作。點擊右鍵可設定或結束程式。", ToolTipIcon.Info);
                     }
                 }
@@ -605,14 +605,14 @@ namespace ZhuyinAutoFix
                 _lblStatus.Text = "● 監控中（英數誤打注音將自動轉換）";
                 _lblStatus.ForeColor = Color.FromArgb(94, 234, 212);
                 _trayIcon.Icon = _iconActive;
-                _trayIcon.Text = "注音防亂碼自動切換工具 (監控中)";
+                _trayIcon.Text = "注音防亂碼小幫手 (監控中)";
             }
             else
             {
                 _lblStatus.Text = "○ 已暫停監控";
                 _lblStatus.ForeColor = Color.FromArgb(248, 113, 113);
                 _trayIcon.Icon = _iconPaused;
-                _trayIcon.Text = "注音防亂碼自動切換工具 (已暫停)";
+                _trayIcon.Text = "注音防亂碼小幫手 (已暫停)";
             }
         }
 
@@ -659,7 +659,7 @@ namespace ZhuyinAutoFix
 
                     if (_chkNotify.Checked)
                     {
-                        _trayIcon.ShowBalloonTip(1500, "注音防亂碼 - " + e.Mode,
+                        _trayIcon.ShowBalloonTip(1500, "注音防亂碼小幫手 - " + e.Mode,
                             string.Format("{0} → {1}{2}", e.RawText, e.ChineseText, switchTag), ToolTipIcon.None);
                     }
                 }));

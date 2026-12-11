@@ -95,15 +95,16 @@ namespace ZhuyinAutoFix
             return false;
         }
 
-        public static Dictionary<string, object> ChooseBestAsset(IList<object> assets)
+        public static Dictionary<string, object> ChooseBestAsset(System.Collections.IEnumerable assets)
         {
-            if (assets == null || assets.Count == 0) return null;
+            if (assets == null) return null;
             var list = new List<Dictionary<string, object>>();
-            for (int i = 0; i < assets.Count; i++)
+            foreach (object item in assets)
             {
-                var d = assets[i] as Dictionary<string, object>;
+                var d = item as Dictionary<string, object>;
                 if (d != null) list.Add(d);
             }
+            if (list.Count == 0) return null;
 
             // 1) Prefer direct ZhuyinAutoFix*.exe asset (smallest & fastest)
             foreach (var a in list)
@@ -188,7 +189,7 @@ namespace ZhuyinAutoFix
             if (string.IsNullOrEmpty(latest))
                 throw new InvalidOperationException("Release 缺少版本標籤（tag_name）。");
 
-            var assetsObj = payload.ContainsKey("assets") ? payload["assets"] as IList<object> : null;
+            var assetsObj = payload.ContainsKey("assets") ? payload["assets"] as System.Collections.IEnumerable : null;
             var bestAsset = ChooseBestAsset(assetsObj);
 
             string notes = GetString(payload, "body");

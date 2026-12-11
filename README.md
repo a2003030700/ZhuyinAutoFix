@@ -2,7 +2,7 @@
   <img src="app_icon.png" alt="ZhuyinAutoFix Icon" width="112" />
 </p>
 
-<h1 align="center">注音防亂碼自動切換工具（ZhuyinAutoFix）</h1>
+<h1 align="center">注音防亂碼小幫手（ZhuyinAutoFix）</h1>
 
 <p align="center">
   專為 Windows 繁體中文（大千／微軟標準注音）打造的極輕量常駐小工具：<br />

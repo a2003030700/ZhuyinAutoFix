@@ -7,9 +7,9 @@ using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
-[assembly: AssemblyTitle("ZhuyinAutoFix")]
-[assembly: AssemblyDescription("注音防亂碼自動切換工具 (支援防誤判、CapsLock 自動修正與 GitHub 一鍵更新)")]
-[assembly: AssemblyProduct("ZhuyinAutoFix")]
+[assembly: AssemblyTitle("注音防亂碼小幫手")]
+[assembly: AssemblyDescription("注音防亂碼小幫手 (支援防誤判、CapsLock 自動修正與 GitHub 一鍵更新)")]
+[assembly: AssemblyProduct("注音防亂碼小幫手")]
 [assembly: AssemblyVersion(ZhuyinAutoFix.AutoUpdater.CurrentVersion + ".0")]
 [assembly: AssemblyFileVersion(ZhuyinAutoFix.AutoUpdater.CurrentVersion + ".0")]
 
@@ -40,8 +40,8 @@ namespace ZhuyinAutoFix
             {
                 if (!createdNew)
                 {
-                    MessageBox.Show("注音防亂碼自動切換工具已在背景執行中（請查看右下角系統匣圖示）。",
-                        "ZhuyinAutoFix", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    MessageBox.Show("注音防亂碼小幫手已在背景執行中（請查看右下角系統匣圖示）。",
+                        "注音防亂碼小幫手", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return 0;
                 }
 
@@ -358,13 +358,13 @@ namespace ZhuyinAutoFix
             check("AutoUpdater IsNewer 1.1.0 > 1.0.0", AutoUpdater.IsNewer("v1.1.0", "1.0.0"), "true");
             check("AutoUpdater IsNewer 1.0.0 == 1.0.0", !AutoUpdater.IsNewer("v1.0.0", "1.0.0"), "false");
             check("AutoUpdater IsNewer 0.9.9 < 1.0.0", !AutoUpdater.IsNewer("0.9.9", "1.0.0"), "false");
-            var fakeAssets = new List<object>
+            var fakeAssets = new System.Collections.ArrayList
             {
                 new Dictionary<string, object> { { "name", "ZhuyinAutoFix-v1.1.0-win.zip" }, { "browser_download_url", "https://example.com/a.zip" } },
                 new Dictionary<string, object> { { "name", "ZhuyinAutoFix.exe" }, { "browser_download_url", "https://example.com/ZhuyinAutoFix.exe" } }
             };
             var picked = AutoUpdater.ChooseBestAsset(fakeAssets);
-            check("AutoUpdater ChooseBestAsset prefers exe", picked != null && picked["name"].ToString() == "ZhuyinAutoFix.exe",
+            check("AutoUpdater ChooseBestAsset (ArrayList) prefers exe", picked != null && picked["name"].ToString() == "ZhuyinAutoFix.exe",
                 picked != null ? picked["name"].ToString() : "NULL");
 
             sb.AppendLine(string.Format("=== SUMMARY: {0} passed, {1} failed ===", passed, failed));
