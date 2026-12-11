@@ -177,6 +177,7 @@ namespace ZhuyinAutoFix
             var header = new Panel
             {
                 Dock = DockStyle.Top,
+                Width = this.ClientSize.Width,
                 Height = 92,
                 BackColor = Color.FromArgb(15, 23, 42),
                 Padding = new Padding(16, 10, 16, 10)
@@ -194,13 +195,11 @@ namespace ZhuyinAutoFix
             _btnCheckUpdate = new Button
             {
                 Text = "檢查並一鍵更新",
-                Size = new Size(126, 30),
-                Location = new Point(484, 12),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                Size = new Size(134, 32),
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Color.FromArgb(14, 148, 136),
                 ForeColor = Color.White,
-                Font = new Font("Microsoft JhengHei UI", 8.8f, FontStyle.Bold),
+                Font = new Font("Microsoft JhengHei UI", 9f, FontStyle.Bold),
                 Cursor = Cursors.Hand
             };
             _btnCheckUpdate.FlatAppearance.BorderSize = 0;
@@ -212,10 +211,16 @@ namespace ZhuyinAutoFix
                 Font = new Font("Microsoft JhengHei UI", 8.2f),
                 AutoSize = false,
                 TextAlign = ContentAlignment.MiddleRight,
-                Size = new Size(210, 20),
-                Location = new Point(400, 46),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right
+                Size = new Size(210, 20)
             };
+
+            Action layoutHeaderRight = () =>
+            {
+                int rightX = header.ClientSize.Width - 16;
+                _btnCheckUpdate.Location = new Point(Math.Max(260, rightX - _btnCheckUpdate.Width), 12);
+                _lblUpdateStatus.Location = new Point(Math.Max(240, rightX - _lblUpdateStatus.Width), 48);
+            };
+            header.Resize += (s, e) => layoutHeaderRight();
 
             _lblStatus = new Label
             {
@@ -241,6 +246,7 @@ namespace ZhuyinAutoFix
             header.Controls.Add(_lblStatus);
             header.Controls.Add(_lblImeDiag);
             this.Controls.Add(header);
+            layoutHeaderRight();
 
             // Main Content Panel
             var content = new Panel
