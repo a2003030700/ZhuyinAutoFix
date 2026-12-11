@@ -91,14 +91,14 @@ namespace ZhuyinAutoFix
             "lan", "wan", "al", "el", "cl", "ck"
         };
 
-        // Tech/chemistry/model tokens that coincidentally match a single 3-char Zhuyin+digit syllable
+        // 3+ char tech/chemistry/model tokens that coincidentally match a Zhuyin+digit syllable
+        // (Note: 2-char tokens like g4/u3/u4/h3/m3/b4 never trigger alone due to trimmed.Length >= 3,
+        // and MUST remain valid inside multi-syllable Chinese phrases like 但是 204g4 / 已經 u3ru/ / 視窗 g4tj; !)
         private static readonly HashSet<string> ExcludedMixedTokens = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "mp3", "mp4", "so4", "no3", "po4", "co3", "bo3", "ch3", "nh3", "ch4",
             "x86", "x64", "co2", "h2o", "ps3", "ps4", "k8s", "w3c", "es6", "md5",
-            "b52", "f16", "u2", "s3", "m3", "m4", "v3", "v4", "v6", "v8",
-            "c4", "f4", "b4", "a3", "a4", "g4", "h3", "h4", "u3", "u4", "e3", "r3", "r4",
-            "utf8", "css3", "ipv4", "ipv6", "gpt4"
+            "b52", "f16", "utf8", "css3", "ipv4", "ipv6", "gpt4"
         };
 
         private static readonly string[] CommonUrlTlds = new string[]

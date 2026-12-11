@@ -151,6 +151,9 @@ namespace ZhuyinAutoFix
                 Tuple.Create("2/32/3", "等等"),
                 Tuple.Create("e; e; ", "剛剛"),
                 Tuple.Create("c8 c8 ", "哈哈"),
+                Tuple.Create("204g4", "但是"),
+                Tuple.Create("u3ru/ ", "已經"),
+                Tuple.Create("g4tj; ", "視窗"),
             };
 
             foreach (var tc in instantTriggerTests)
