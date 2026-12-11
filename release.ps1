@@ -6,6 +6,7 @@
 )
 
 $ErrorActionPreference = "Stop"
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $verClean = $Version.TrimStart("v", "V")
 $tag = "v$verClean"
@@ -37,9 +38,27 @@ $zipPath = Join-Path $dir $zipName
 if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
 Compress-Archive -Path $exePath, (Join-Path $dir "README.md") -DestinationPath $zipPath -Force
 
-# 4. Read GitHub token from git credential manager
-$credLines = "protocol=https`nhost=github.com`n`n" | git credential fill
-$token = ($credLines | Where-Object { $_ -match '^password=(.+)$' } | ForEach-Object { $Matches[1] })
+# 4. Read GitHub token from git credential manager (UTF-8 without BOM + LF)
+$psi = New-Object System.Diagnostics.ProcessStartInfo
+$psi.FileName = "git"
+$psi.Arguments = "credential-manager get"
+$psi.UseShellExecute = $false
+$psi.RedirectStandardInput = $true
+$psi.RedirectStandardOutput = $true
+$psi.RedirectStandardError = $true
+$psi.CreateNoWindow = $true
+$credProc = [System.Diagnostics.Process]::Start($psi)
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+$sw = New-Object System.IO.StreamWriter($credProc.StandardInput.BaseStream, $utf8NoBom)
+$sw.Write("protocol=https`nhost=github.com`n`n")
+$sw.Flush()
+$sw.Close()
+$credOut = $credProc.StandardOutput.ReadToEnd()
+$credErr = $credProc.StandardError.ReadToEnd()
+$credProc.WaitForExit()
+if ($credProc.ExitCode -ne 0) { throw "git credential-manager get failed: $credErr" }
+$credLines = $credOut -split "`r?`n"
+$token = ($credLines | Where-Object { $_ -match '^password=(.+)$' } | ForEach-Object { $Matches[1] }) | Select-Object -First 1
 if (-not $token) { throw "No GitHub credential found in Windows Credential Manager." }
 
 $headers = @{
