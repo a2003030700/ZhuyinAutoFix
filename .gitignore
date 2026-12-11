@@ -1,0 +1,11 @@
+# Compiled binary & temporary build/test outputs (download binaries from GitHub Releases)
+ZhuyinAutoFix.exe
+*.zip
+*.bak
+selftest_*.txt
+zhuyin_dict.tsv
+__pycache__/
+*.pyc
+.vs/
+bin/
+obj/
