@@ -148,6 +148,9 @@ namespace ZhuyinAutoFix
                 Tuple.Create("u/ jp6", "英文"),
                 Tuple.Create("hello u.3", "有"),
                 Tuple.Create("gj tj ", "輸出"),
+                Tuple.Create("2/32/3", "等等"),
+                Tuple.Create("e; e; ", "剛剛"),
+                Tuple.Create("c8 c8 ", "哈哈"),
             };
 
             foreach (var tc in instantTriggerTests)
@@ -278,6 +281,17 @@ namespace ZhuyinAutoFix
                 "x86 ",
                 "mp3 ",
                 "mp4 ",
+                "do mp4 ",
+                "up mp4 ",
+                "a mp3 ",
+                "in x86 ",
+                "foo / x86 ",
+                "- do ",
+                "- up ",
+                "a1 b2 c3 d4 e5 f6 g7 h8 ",
+                "s1 s2 s3 s4 s5 s6 s7 s8 ",
+                "a8 b8 c8 d8 e8 f8 g8 h8 ",
+                "1a 2b 3c 4d 5e 6f 7g 8h ",
                 "so4 ",
                 "h1 ",
                 "h2 ",
@@ -374,6 +388,16 @@ namespace ZhuyinAutoFix
             var bsRes = engine.FeedChar('3'); // ˇ -> 你!
             check("Backspace sync 'sj<BS>u3'", bsRes != null && bsRes.ChineseText == "你",
                 bsRes != null ? string.Format("raw='{0}' -> '{1}'", bsRes.RawText, bsRes.ChineseText) : "NULL");
+
+            // 4b. Backspace recovery after invalid typo key: "suf<BS>3" -> "你"!
+            engine.Reset();
+            engine.FeedChar('s');
+            engine.FeedChar('u');
+            engine.FeedChar('f'); // invalidates token
+            engine.OnBackspace(); // erases typo 'f', should recover valid prefix 'su'!
+            var bsRecoverRes = engine.FeedChar('3');
+            check("Backspace typo recovery 'suf<BS>3'", bsRecoverRes != null && bsRecoverRes.ChineseText == "你",
+                bsRecoverRes != null ? string.Format("raw='{0}' -> '{1}'", bsRecoverRes.RawText, bsRecoverRes.ChineseText) : "NULL");
 
             // 5. AutoUpdater version comparison & asset selection tests
             check("AutoUpdater IsNewer 1.1.0 > 1.0.0", AutoUpdater.IsNewer("v1.1.0", "1.0.0"), "true");

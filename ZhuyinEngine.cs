@@ -305,7 +305,29 @@ namespace ZhuyinAutoFix
                 _currentWordBuf.Length--;
 
             if (_inInvalidToken)
+            {
+                // If the user backspaced out a typo (e.g. "suf<BS>3" -> "su3"), recover immediately
+                // by re-evaluating the remaining _tokenHistory from scratch!
+                string remaining = _tokenHistory.ToString();
+                if (string.IsNullOrEmpty(remaining))
+                {
+                    ResetSyllableBufferOnly();
+                    return;
+                }
+                if (LooksLikeUrlOrPathOrCode(remaining))
+                    return;
+
+                bool savedCaps = _hasCapsLockChar;
+                int savedEng = _consecutiveEnglishWords;
+                ResetSyllableBufferOnly();
+                _consecutiveEnglishWords = savedEng;
+                for (int i = 0; i < remaining.Length; i++)
+                {
+                    // Replay remaining characters quietly (no trigger on backspace)
+                    FeedCharInternal(remaining[i], savedCaps, false);
+                }
                 return;
+            }
 
             if (_currentRaw.Length > 0)
             {
@@ -380,6 +402,11 @@ namespace ZhuyinAutoFix
 
         public DetectionResult FeedChar(char ch, bool isCapsLock)
         {
+            return FeedCharInternal(ch, isCapsLock, true);
+        }
+
+        private DetectionResult FeedCharInternal(char ch, bool isCapsLock, bool allowTrigger)
+        {
             if (DateTime.UtcNow < _suppressUntilUtc)
             {
                 if (ch == ' ')
@@ -423,9 +450,12 @@ namespace ZhuyinAutoFix
                 {
                     // 1) Before discarding on Space, check if the full history ending with Space
                     //    contains a recoverable >=2-syllable strong Zhuyin suffix (e.g. "bugu2jo48 ", "bugu1j42jo ").
-                    DetectionResult recovered = TryRecoverSuffixFromInvalidToken();
-                    if (recovered != null && recovered.ShouldTrigger)
-                        return recovered;
+                    if (allowTrigger)
+                    {
+                        DetectionResult recovered = TryRecoverSuffixFromInvalidToken();
+                        if (recovered != null && recovered.ShouldTrigger)
+                            return recovered;
+                    }
 
                     // 2) Otherwise check if the tail ending with Space is a strong 4-char letter+digit
                     //    1st-tone syllable (e.g. "2jo " in "bugu2jo ") so the very next syllable (e.g. "8 " -> 堆啊)
@@ -450,7 +480,7 @@ namespace ZhuyinAutoFix
                 }
                 // Typo / no-space recovery (e.g. "u22842jo4"):
                 // Strictly forbidden inside URLs, emails, paths, code, or tokens with uppercase/shifted symbols!
-                return TryRecoverSuffixFromInvalidToken();
+                return allowTrigger ? TryRecoverSuffixFromInvalidToken() : null;
             }
 
             if (!IsZhuyinKey(ch))
@@ -469,7 +499,7 @@ namespace ZhuyinAutoFix
                     _curLeadingNeutral = true;
                     _curHasNonAlpha = true;
                     _currentRaw.Append(ch);
-                    return EvaluateTrigger();
+                    return allowTrigger ? EvaluateTrigger() : null;
                 }
 
                 if (_curInitial == '\0' && _curMedial == '\0' && _curRime == '\0')
@@ -490,6 +520,14 @@ namespace ZhuyinAutoFix
                     _completedSyllables.Clear();
                     ClearCurrentSyllable();
                     _inInvalidToken = true;
+                    return null;
+                }
+
+                // Never treat standalone single-punctuation + Space ("/ ", "- ", "; ", ". ", ", ") as a Zhuyin syllable!
+                // Those are common Markdown/English/code separators (e.g. "foo / x86", "- do", "; bar").
+                if (ch == ' ' && _currentRaw.Length == 1 && !char.IsLetterOrDigit(_currentRaw[0]))
+                {
+                    ResetSyllableBufferOnly();
                     return null;
                 }
 
@@ -520,6 +558,16 @@ namespace ZhuyinAutoFix
                 _currentRaw.Append(ch);
                 bool hasNonAlpha = _curHasNonAlpha || (ch != ' ');
                 string completedRaw = _currentRaw.ToString();
+                string completedTrimmed = completedRaw.Trim();
+
+                // Never allow known tech/chemistry/model mixed tokens (e.g. "mp3", "mp4", "x86", "so4")
+                // to enter _completedSyllables — otherwise "do mp4" or "a mp3" would bypass the 1-syllable filter!
+                if (ExcludedMixedTokens.Contains(completedTrimmed))
+                {
+                    ResetSyllableBufferOnly();
+                    return null;
+                }
+
                 _completedSyllables.Add(new ZhuyinSyllable
                 {
                     RawKeys = completedRaw,
@@ -537,7 +585,7 @@ namespace ZhuyinAutoFix
                         _consecutiveEnglishWords = Math.Min(_consecutiveEnglishWords + 1, 10);
                 }
 
-                return EvaluateTrigger();
+                return allowTrigger ? EvaluateTrigger() : null;
             }
 
             // Initial -> Medial -> Rime strict order
@@ -548,7 +596,7 @@ namespace ZhuyinAutoFix
                     _curInitial = InitialMap[ch];
                     if (!char.IsLetter(ch)) _curHasNonAlpha = true;
                     _currentRaw.Append(ch);
-                    return EvaluateOnPartial();
+                    return EvaluateOnPartial(allowTrigger);
                 }
                 _completedSyllables.Clear();
                 ClearCurrentSyllable();
@@ -563,7 +611,7 @@ namespace ZhuyinAutoFix
                     _curMedial = MedialMap[ch];
                     if (!char.IsLetter(ch)) _curHasNonAlpha = true;
                     _currentRaw.Append(ch);
-                    return EvaluateOnPartial();
+                    return EvaluateOnPartial(allowTrigger);
                 }
                 _completedSyllables.Clear();
                 ClearCurrentSyllable();
@@ -578,7 +626,7 @@ namespace ZhuyinAutoFix
                     _curRime = RimeMap[ch];
                     if (!char.IsLetter(ch)) _curHasNonAlpha = true;
                     _currentRaw.Append(ch);
-                    return EvaluateOnPartial();
+                    return EvaluateOnPartial(allowTrigger);
                 }
                 _completedSyllables.Clear();
                 ClearCurrentSyllable();
@@ -807,7 +855,7 @@ namespace ZhuyinAutoFix
             return null;
         }
 
-        private DetectionResult EvaluateOnPartial()
+        private DetectionResult EvaluateOnPartial(bool allowTrigger)
         {
             string body = BuildCurrentBody();
             if (!IsValidBodyPrefix(body))
@@ -817,7 +865,7 @@ namespace ZhuyinAutoFix
                 _inInvalidToken = true;
                 return null;
             }
-            return EvaluateTrigger();
+            return allowTrigger ? EvaluateTrigger() : null;
         }
 
         private string BuildCurrentBody()
@@ -871,12 +919,32 @@ namespace ZhuyinAutoFix
             if (_sessionIgnoredRaws.Contains(fullRaw.Trim()) || _sessionIgnoredRaws.Contains(completedRaw.Trim()))
                 return null;
 
-            // Hard Reject 1: Pure digits / digits+punctuation (no ASCII letters at all, e.g. "8404", "9404", "104504", "1/4", "2.3", "1; 2; ")
+            // Hard Reject 1: Zero ASCII letters (pure digits / fractions / decimals / numeric code)
+            // Exception: >=2 syllables containing a Daqian non-digit symbol ('/', ';', ',', '.', '-')
+            // that matches a high-frequency real Chinese phrase (e.g. "2/32/3" -> 等等)!
             if (!hasAnyAsciiLetter)
-                return null;
+            {
+                bool hasDaqianSymbol = false;
+                for (int k = 0; k < completedRaw.Length; k++)
+                {
+                    char c = completedRaw[k];
+                    if (c == '/' || c == ';' || c == ',' || c == '.' || c == '-')
+                    {
+                        hasDaqianSymbol = true;
+                        break;
+                    }
+                }
+                bool allowSymbolPhrase = completedCount >= 2 &&
+                                         hasDaqianSymbol &&
+                                         !IsAllCodeOrBulletPunctuation(_completedSyllables) &&
+                                         HasHighConfidencePhraseMatch(zyList, 4.0);
+                if (!allowSymbolPhrase)
+                    return null;
+            }
 
             // Hard Reject 2: Code semicolons or English list markers (e.g. "a; b; ", "c; d; ", "a. b. ")
-            if (IsAllCodeOrBulletPunctuation(_completedSyllables))
+            // Allow genuine high-frequency Chinese phrases like "e; e; " (剛剛, score 9.0) that hit _phraseDict!
+            if (IsAllCodeOrBulletPunctuation(_completedSyllables) && !HasHighConfidencePhraseMatch(zyList, 5.0))
                 return null;
 
             int partialChars = _currentRaw.Length;
@@ -890,15 +958,15 @@ namespace ZhuyinAutoFix
                 {
                     string raw = _completedSyllables[0].RawKeys;
                     string trimmed = raw.Trim();
-                    // Check: length >= 3 AND mixes at least 1 ASCII letter (a-z) with at least 1 digit (0-9)
-                    // Pure digits ("284") and digit+symbol ("1/4", "2.3", "1; ") are strictly rejected!
-                    if (raw.Length >= 3 && !ExcludedMixedTokens.Contains(trimmed))
+                    // Check: >= 3 real non-space keys (e.g. "u.3", "tj0 ", "su3", "2jo ") AND mixes letter + digit.
+                    // 2-key+Space codes like "s8 ", "h8 ", "a8 ", "7g " wait for a 2nd syllable so Excel/chess/series codes never false-trigger!
+                    if (trimmed.Length >= 3 && !ExcludedMixedTokens.Contains(trimmed))
                     {
                         bool hasDigit = false;
                         bool hasAsciiLetter = false;
-                        for (int k = 0; k < raw.Length; k++)
+                        for (int k = 0; k < trimmed.Length; k++)
                         {
-                            char c = raw[k];
+                            char c = trimmed[k];
                             if (c >= '0' && c <= '9') hasDigit = true;
                             else if (c >= 'a' && c <= 'z') hasAsciiLetter = true;
                         }
@@ -912,12 +980,12 @@ namespace ZhuyinAutoFix
                     {
                         // Pure-alpha 1st-tone sequence (e.g. "gj tj " -> 輸出 vs "ai ui " -> 摸喲):
                         // Never trigger on ALL-CAPS (CapsLock) pure-letter acronyms like "API", "TODO", "AI UI"!
-                        // Suppress inside English sentence momentum, require non-English tokens AND real high-score phrase match!
+                        // Inside English momentum (>=2 English words), require ultra-high phrase score (>=6.0, e.g. "gj tj " 輸出 8.80).
+                        double minScore = _consecutiveEnglishWords >= 2 ? 6.0 : 4.2;
                         if (!_hasCapsLockChar &&
                             !allCommonEnglish &&
-                            _consecutiveEnglishWords < 2 &&
                             totalRawChars >= 6 &&
-                            HasHighConfidencePhraseMatch(zyList, 4.2))
+                            HasHighConfidencePhraseMatch(zyList, minScore))
                         {
                             shouldFire = true;
                         }
