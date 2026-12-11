@@ -73,6 +73,11 @@ namespace ZhuyinAutoFix
         private int _repeatCount = 0;
         private DateTime _lastRepeatTimeUtc = DateTime.MinValue;
 
+        // Cached environment checks to keep WH_KEYBOARD_LL ultra-fast (especially right after wake from sleep)
+        private bool _cachedIsPasswordField = false;
+        private bool _cachedIsFullscreenD3D = false;
+        private DateTime _lastFullscreenCheckUtc = DateTime.MinValue;
+
         // Last auto-replacement state for Undo (Ctrl+Alt+U)
         private string _lastRawText = null;
         private string _lastChineseText = null;
@@ -122,6 +127,33 @@ namespace ZhuyinAutoFix
                 UnhookWindowsHookEx(_mouseHook);
                 _mouseHook = IntPtr.Zero;
             }
+        }
+
+        /// <summary>
+        /// Refreshes hooks and clears all cached/modifier states right after Windows wakes from Sleep/Modern Standby
+        /// or unlocks from Lock Screen so typing works immediately with zero lag.
+        /// Must be called on the UI thread that owns the message pump.
+        /// </summary>
+        public void RefreshAfterWake()
+        {
+            _isShiftHeld = false;
+            _shiftPressedAlone = false;
+            _inAddressBarMode = false;
+            _isReplacing = false;
+            _swallowedTriggerVk = 0;
+            _lastForegroundHwnd = IntPtr.Zero;
+            _lastFocusHwnd = IntPtr.Zero;
+            _lastKeyTimeUtc = DateTime.MinValue;
+            _lastRepeatVk = 0;
+            _repeatCount = 0;
+            _cachedIsPasswordField = false;
+            _cachedIsFullscreenD3D = false;
+            _lastFullscreenCheckUtc = DateTime.MinValue;
+            _engine.ClearSuppression();
+            _engine.Reset();
+
+            Stop();
+            Start();
         }
 
         public void Dispose()
@@ -274,11 +306,14 @@ namespace ZhuyinAutoFix
             // Reset if foreground window or focused control changed
             IntPtr fg = Win32Ime.GetForegroundWindow();
             IntPtr focus = Win32Ime.GetFocusedControlHandle();
-            if (fg != _lastForegroundHwnd || focus != _lastFocusHwnd)
+            bool focusChanged = (fg != _lastForegroundHwnd || focus != _lastFocusHwnd);
+            if (focusChanged)
             {
                 _lastForegroundHwnd = fg;
                 _lastFocusHwnd = focus;
                 _inAddressBarMode = false;
+                _cachedIsPasswordField = Win32Ime.IsFocusedPasswordField();
+                _lastFullscreenCheckUtc = DateTime.MinValue;
                 _engine.Reset();
             }
 
@@ -305,15 +340,20 @@ namespace ZhuyinAutoFix
                 return CallNextHookEx(_kbHook, nCode, wParam, lParam);
             }
 
-            // Skip during fullscreen games / D3D apps or Win32 password fields
-            if (Win32Ime.IsFullscreenAppActive() || Win32Ime.IsFocusedPasswordField())
+            // Cached fullscreen D3D game check (refresh at most once per 1s or on focus change) & cached password field check
+            DateTime nowUtc = DateTime.UtcNow;
+            if ((nowUtc - _lastFullscreenCheckUtc).TotalMilliseconds > 1000)
+            {
+                _cachedIsFullscreenD3D = Win32Ime.IsFullscreenAppActive();
+                _lastFullscreenCheckUtc = nowUtc;
+            }
+            if (_cachedIsFullscreenD3D || _cachedIsPasswordField)
             {
                 _engine.Reset();
                 return CallNextHookEx(_kbHook, nCode, wParam, lParam);
             }
 
             // Inter-keystroke timeout (> 2.5s idle) resets buffer so unrelated words never merge
-            DateTime nowUtc = DateTime.UtcNow;
             if (_lastKeyTimeUtc != DateTime.MinValue && (nowUtc - _lastKeyTimeUtc).TotalMilliseconds > 2500)
             {
                 _engine.Reset();

@@ -169,8 +169,11 @@ namespace ZhuyinAutoFix
             try
             {
                 int state;
+                // ONLY treat true D3D exclusive fullscreen (3) as a fullscreen game.
+                // Do NOT block on QUNS_BUSY (2), because Windows 11 returns QUNS_BUSY during
+                // Modern Standby wake/unlock transitions, Focus Assist, or borderless windows!
                 if (SHQueryUserNotificationState(out state) == 0)
-                    return state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_BUSY;
+                    return state == QUNS_RUNNING_D3D_FULL_SCREEN;
             }
             catch { }
             return false;
@@ -247,8 +250,8 @@ namespace ZhuyinAutoFix
             if (imeWnd == IntPtr.Zero) return false;
 
             IntPtr openStatus, convMode;
-            IntPtr r1 = SendMessageTimeout(imeWnd, WM_IME_CONTROL, (IntPtr)IMC_GETOPENSTATUS, IntPtr.Zero, SMTO_ABORTIFHUNG, 40, out openStatus);
-            IntPtr r2 = SendMessageTimeout(imeWnd, WM_IME_CONTROL, (IntPtr)IMC_GETCONVERSIONMODE, IntPtr.Zero, SMTO_ABORTIFHUNG, 40, out convMode);
+            IntPtr r1 = SendMessageTimeout(imeWnd, WM_IME_CONTROL, (IntPtr)IMC_GETOPENSTATUS, IntPtr.Zero, SMTO_ABORTIFHUNG, 65, out openStatus);
+            IntPtr r2 = SendMessageTimeout(imeWnd, WM_IME_CONTROL, (IntPtr)IMC_GETCONVERSIONMODE, IntPtr.Zero, SMTO_ABORTIFHUNG, 65, out convMode);
             if (r1 == IntPtr.Zero && r2 == IntPtr.Zero) return false;
 
             open = openStatus != IntPtr.Zero;

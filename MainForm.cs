@@ -572,6 +572,10 @@ namespace ZhuyinAutoFix
             _monitor.ConversionOccurred += OnConversionOccurred;
             _monitor.ManualConvertRequested += ConvertSelectionWorker;
 
+            // Refresh low-level keyboard/mouse hooks immediately on Windows Sleep/Modern Standby resume or Unlock
+            SystemEvents.PowerModeChanged += OnPowerModeChanged;
+            SystemEvents.SessionSwitch += OnSessionSwitch;
+
             _diagTimer = new System.Windows.Forms.Timer { Interval = 450 };
             _diagTimer.Tick += (s, e) =>
             {
@@ -1021,10 +1025,40 @@ namespace ZhuyinAutoFix
             catch { }
         }
 
+        private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+        {
+            if (e.Mode == PowerModes.Resume)
+            {
+                InvokeOnUi(() => _monitor.RefreshAfterWake());
+                ThreadPool.QueueUserWorkItem(_ =>
+                {
+                    try { Win32Ime.GetForegroundImeState(); } catch { }
+                });
+            }
+        }
+
+        private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
+        {
+            if (e.Reason == SessionSwitchReason.SessionUnlock || e.Reason == SessionSwitchReason.ConsoleConnect)
+            {
+                InvokeOnUi(() => _monitor.RefreshAfterWake());
+                ThreadPool.QueueUserWorkItem(_ =>
+                {
+                    try { Win32Ime.GetForegroundImeState(); } catch { }
+                });
+            }
+        }
+
         protected override void Dispose(bool disposing)
         {
             if (disposing)
             {
+                try
+                {
+                    SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+                    SystemEvents.SessionSwitch -= OnSessionSwitch;
+                }
+                catch { }
                 if (_diagTimer != null) _diagTimer.Dispose();
                 if (_trayIcon != null) _trayIcon.Dispose();
                 if (_trayMenu != null) _trayMenu.Dispose();
