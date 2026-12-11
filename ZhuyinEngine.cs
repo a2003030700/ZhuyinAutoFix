@@ -421,12 +421,31 @@ namespace ZhuyinAutoFix
             {
                 if (ch == ' ')
                 {
+                    // 1) Before discarding on Space, check if the full history ending with Space
+                    //    contains a recoverable >=2-syllable strong Zhuyin suffix (e.g. "bugu2jo48 ", "bugu1j42jo ").
+                    DetectionResult recovered = TryRecoverSuffixFromInvalidToken();
+                    if (recovered != null && recovered.ShouldTrigger)
+                        return recovered;
+
+                    // 2) Otherwise check if the tail ending with Space is a strong 4-char letter+digit
+                    //    1st-tone syllable (e.g. "2jo " in "bugu2jo ") so the very next syllable (e.g. "8 " -> 堆啊)
+                    //    can pair with it and trigger cleanly!
+                    ZhuyinSyllable carried = TryExtractTrailingStrongFirstToneSyllable();
                     bool wasEnglishWord = IsLikelyEnglishWord(_currentWordBuf.ToString());
                     ResetSyllableBufferOnly();
-                    if (wasEnglishWord)
-                        _consecutiveEnglishWords = Math.Min(_consecutiveEnglishWords + 1, 10);
-                    else
+                    if (carried != null)
+                    {
+                        _completedSyllables.Add(carried);
                         _consecutiveEnglishWords = 0;
+                    }
+                    else if (wasEnglishWord)
+                    {
+                        _consecutiveEnglishWords = Math.Min(_consecutiveEnglishWords + 1, 10);
+                    }
+                    else
+                    {
+                        _consecutiveEnglishWords = 0;
+                    }
                     return null;
                 }
                 // Typo / no-space recovery (e.g. "u22842jo4"):
@@ -685,6 +704,51 @@ namespace ZhuyinAutoFix
                     return false;
             }
             return true;
+        }
+
+        private ZhuyinSyllable TryExtractTrailingStrongFirstToneSyllable()
+        {
+            if (_tokenHasForbiddenChar) return null;
+            string hist = _tokenHistory.ToString();
+            if (hist.Length < 5 || hist[hist.Length - 1] != ' ') return null;
+            if (LooksLikeUrlOrPathOrCode(hist) || hist.IndexOf('/') >= 0) return null;
+            for (int i = 1; i < hist.Length - 1; i++)
+            {
+                if (hist[i] == '.' && char.IsLetter(hist[i - 1]) && char.IsLetter(hist[i + 1]))
+                    return null;
+            }
+
+            // Look for a 3-key + Space (=4 chars) strong letter+digit 1st-tone syllable at the end (e.g. "2jo ", "tj0 ", "5j0 ")
+            int start = hist.Length - 4;
+            if (start <= 0) return null;
+            // Don't split right in the middle of a multi-digit number (e.g. "2026a0 ")
+            if (char.IsDigit(hist[start - 1])) return null;
+
+            string sub = hist.Substring(start); // length 4, ends with ' '
+            string trimmed = sub.Trim();
+            if (ExcludedMixedTokens.Contains(trimmed)) return null;
+
+            bool hasDigit = false, hasLetter = false;
+            for (int i = 0; i < trimmed.Length; i++)
+            {
+                char c = trimmed[i];
+                if (c >= '0' && c <= '9') hasDigit = true;
+                else if (c >= 'a' && c <= 'z') hasLetter = true;
+            }
+            if (!hasDigit || !hasLetter) return null;
+
+            List<string> syls;
+            if (TryParseFullZhuyin(sub, false, out syls) && syls.Count == 1)
+            {
+                return new ZhuyinSyllable
+                {
+                    RawKeys = sub,
+                    Zhuyin = syls[0],
+                    HasNonAlphaKey = true,
+                    IsFirstToneSpace = true
+                };
+            }
+            return null;
         }
 
         private DetectionResult TryRecoverSuffixFromInvalidToken()

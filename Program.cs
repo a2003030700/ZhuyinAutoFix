@@ -203,6 +203,27 @@ namespace ZhuyinAutoFix
             check("Typo suffix recovery 'u22842jo4'", typoRes != null && typoRes.RawText == "2842jo4",
                 typoRes != null ? string.Format("recovered '{0}' -> '{1}'", typoRes.RawText, typoRes.ChineseText) : "NULL");
 
+            // 2c2. Typo prefix + 1st-tone syllable + short digit/symbol syllable (e.g. "bugu2jo 8 " -> 堆啊, "bugu2jo48 " -> 對啊)
+            var prefixTailTests = new Tuple<string, string>[]
+            {
+                Tuple.Create("bugu2jo 8 ", "2jo 8 "),
+                Tuple.Create("bugu2jo -4", "2jo -4"),
+                Tuple.Create("bugu2jo48 ", "2jo48 "),
+                Tuple.Create("bugu1j42jo ", "1j42jo "),
+            };
+            foreach (var tc in prefixTailTests)
+            {
+                engine.Reset();
+                DetectionResult pr = null;
+                foreach (char c in tc.Item1)
+                {
+                    var r = engine.FeedChar(c);
+                    if (r != null && r.ShouldTrigger) { pr = r; break; }
+                }
+                check("Prefix-tail recovery '" + tc.Item1 + "'", pr != null && pr.RawText == tc.Item2,
+                    pr != null ? string.Format("recovered '{0}' -> '{1}'", pr.RawText, pr.ChineseText) : "NULL");
+            }
+
             // 2d. CapsLock accidental uppercase Zhuyin MUST trigger (strong mixed), while ALL-CAPS English MUST NOT!
             engine.MinTriggerChars = 0;
             var capsTriggerTests = new string[] { "W96J0 284EK 284", "WO6J0 284EK 284", "SU3CL3", "U.3", "TJ0 " };
