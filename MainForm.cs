@@ -506,6 +506,8 @@ namespace ZhuyinAutoFix
             };
             grpLog.Controls.Add(_lstLog);
             content.Controls.Add(grpLog);
+            this.ResumeLayout(false);
+            this.PerformLayout();
         }
 
         private void InitializeTray()
