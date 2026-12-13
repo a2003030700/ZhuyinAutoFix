@@ -405,7 +405,7 @@ namespace ZhuyinAutoFix
             bool modeMixed = modeText.Contains("混合") || modeText.Contains("注音") ||
                              modeText.IndexOf("Mixed", StringComparison.OrdinalIgnoreCase) >= 0;
             bool modeChinese = modeText.Contains("中文") || modeText.IndexOf("Chinese", StringComparison.OrdinalIgnoreCase) >= 0;
-            bool modeEnglish = modeText.Contains("英文模式") || modeText.Contains("英數") ||
+            bool modeEnglish = modeText.Contains("英文") || modeText.Contains("英數") ||
                                modeText.IndexOf("English", StringComparison.OrdinalIgnoreCase) >= 0;
 
             isMixed = modeMixed || (modeChinese && !modeEnglish);
@@ -724,7 +724,7 @@ namespace ZhuyinAutoFix
 
             // ASUS Smart Input keeps Open=1, Conv=0x1 even when Shift switches it into pure English mode!
             // Check our cached 0ms Windows Tray Input Indicator state to accurately distinguish ASUS English vs Mixed mode.
-            if (_trayHasData && _trayIsAsusActive && unchecked(Environment.TickCount - _trayLastUpdateTick) < 3500)
+            if (_trayHasData && _trayIsAsusActive && unchecked(Environment.TickCount - _trayLastUpdateTick) < 10000)
             {
                 if (_trayIsAsusEnglish)
                     return ImeState.EnglishMode;
