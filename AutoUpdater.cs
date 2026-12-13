@@ -25,7 +25,7 @@ namespace ZhuyinAutoFix
 
     public static class AutoUpdater
     {
-        public const string CurrentVersion = "1.1.2";
+        public const string CurrentVersion = "1.1.3";
         public const string DefaultRepo = "a2003030700/ZhuyinAutoFix";
 
         private const string ApiUrlTemplate = "https://api.github.com/repos/{0}/releases/latest";

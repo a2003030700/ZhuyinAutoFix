@@ -169,6 +169,9 @@ namespace ZhuyinAutoFix
 
         private void InitializeUi()
         {
+            this.SuspendLayout();
+            this.AutoScaleDimensions = new SizeF(96F, 96F);
+            this.AutoScaleMode = AutoScaleMode.Dpi;
             this.Text = "注音防亂碼小幫手 (ZhuyinAutoFix v" + AutoUpdater.CurrentVersion + ")";
             this.Size = new Size(640, 756);
             this.MinimumSize = new Size(600, 706);

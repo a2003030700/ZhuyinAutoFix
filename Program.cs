@@ -20,6 +20,9 @@ namespace ZhuyinAutoFix
         [DllImport("kernel32.dll")]
         private static extern bool AttachConsole(int dwProcessId);
 
+        [DllImport("user32.dll")]
+        private static extern bool SetProcessDPIAware();
+
         [STAThread]
         static int Main(string[] args)
         {
@@ -45,6 +48,7 @@ namespace ZhuyinAutoFix
                     return 0;
                 }
 
+                try { SetProcessDPIAware(); } catch { }
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
 
