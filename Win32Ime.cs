@@ -22,6 +22,13 @@ namespace ZhuyinAutoFix
         ApiOnly
     }
 
+    public enum TargetImePreference
+    {
+        AsusSmartInput,
+        MicrosoftBopomofo,
+        CurrentZhTwIme
+    }
+
     public static class Win32Ime
     {
         public static readonly UIntPtr MagicExtraInfo = (UIntPtr)0x5A485559UL; // "ZHUY"
@@ -58,6 +65,58 @@ namespace ZhuyinAutoFix
         public const ushort VK_RMENU = 0xA5;
 
         private static string _lastWorkingAutoMethod = null;
+        private static bool? _asusInstalledCache = null;
+
+        private const uint TF_PROFILETYPE_INPUTPROCESSOR = 1;
+        private const uint TF_IPPMF_FORSESSION = 0x20000000;
+        private const uint TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE = 0x00000004;
+        private const uint TF_IPP_FLAG_ENABLED = 0x00000002;
+
+        private static readonly Guid GUID_TFCAT_TIP_KEYBOARD = new Guid("34745C63-B2F0-4784-8B67-5E12C8701A31");
+        private static readonly Guid CLSID_ASUS_SMART_INPUT = new Guid("D9012138-88BF-46F4-B599-E69D8BA2FED6");
+        private static readonly Guid PROFILE_ASUS_SMART_INPUT = new Guid("2939307A-285F-47F9-B909-8089DF8A7FDD");
+        private static readonly Guid CLSID_MS_BOPOMOFO = new Guid("B115690A-EA02-48D5-A231-E3578D2FDF80");
+        private static readonly Guid PROFILE_MS_BOPOMOFO = new Guid("B2F9C502-1742-11D4-9790-0080C882687E");
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct TF_INPUTPROCESSORPROFILE
+        {
+            public uint dwProfileType;
+            public ushort langid;
+            public Guid clsid;
+            public Guid guidProfile;
+            public Guid catid;
+            public IntPtr hklSubstitute;
+            public uint dwCaps;
+            public IntPtr hkl;
+            public uint dwFlags;
+        }
+
+        [ComImport, Guid("71C6E74D-0F28-11D8-A82A-00065B84435C"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IEnumTfInputProcessorProfiles
+        {
+            void Clone(out IEnumTfInputProcessorProfiles ppEnum);
+            [PreserveSig]
+            int Next(uint ulCount, [Out, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 0)] TF_INPUTPROCESSORPROFILE[] pProfile, out uint pcFetch);
+            void Reset();
+            void Skip(uint ulCount);
+        }
+
+        [ComImport, Guid("71C6E74C-0F28-11D8-A82A-00065B84435C"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface ITfInputProcessorProfileMgr
+        {
+            [PreserveSig] int ActivateProfile(uint dwProfileType, ushort langid, ref Guid clsid, ref Guid guidProfile, IntPtr hkl, uint dwFlags);
+            [PreserveSig] int DeactivateProfile(uint dwProfileType, ushort langid, ref Guid clsid, ref Guid guidProfile, IntPtr hkl, uint dwFlags);
+            [PreserveSig] int GetProfile(uint dwProfileType, ushort langid, ref Guid clsid, ref Guid guidProfile, IntPtr hkl, out TF_INPUTPROCESSORPROFILE pProfile);
+            [PreserveSig] int EnumProfiles(ushort langid, out IEnumTfInputProcessorProfiles ppEnum);
+            [PreserveSig] int ReleaseInputProcessor(ref Guid rclsid, uint dwFlags);
+            [PreserveSig] int RegisterProfile(ref Guid rclsid, ushort langid, ref Guid guidProfile, string pchDesc, uint cchDesc, string pchIconFile, uint cchFile, uint uIconIndex, IntPtr hklsubstitute, uint dwPreferredLayout, bool bEnabledByDefault, uint dwFlags);
+            [PreserveSig] int UnregisterProfile(ref Guid rclsid, ushort langid, ref Guid guidProfile, uint dwFlags);
+            [PreserveSig] int GetActiveProfile(ref Guid catid, out TF_INPUTPROCESSORPROFILE pProfile);
+        }
+
+        [DllImport("msctf.dll")]
+        private static extern int TF_CreateInputProcessorProfiles(out IntPtr ppipr);
 
         [StructLayout(LayoutKind.Sequential)]
         private struct RECT
@@ -260,7 +319,147 @@ namespace ZhuyinAutoFix
             return true;
         }
 
+        public static void ClearTsfCache()
+        {
+            _asusInstalledCache = null;
+        }
+
+        private static T RunInSta<T>(Func<T> func, T fallback)
+        {
+            if (Thread.CurrentThread.GetApartmentState() == ApartmentState.STA)
+            {
+                try { return func(); } catch { return fallback; }
+            }
+
+            T result = fallback;
+            var t = new Thread(() =>
+            {
+                try { result = func(); } catch { }
+            });
+            t.IsBackground = true;
+            t.SetApartmentState(ApartmentState.STA);
+            t.Start();
+            t.Join(450);
+            return result;
+        }
+
+        public static bool IsAsusSmartInputInstalled()
+        {
+            if (_asusInstalledCache.HasValue)
+                return _asusInstalledCache.Value;
+
+            bool found = RunInSta(() =>
+            {
+                IntPtr ptr = IntPtr.Zero;
+                try
+                {
+                    if (TF_CreateInputProcessorProfiles(out ptr) == 0 && ptr != IntPtr.Zero)
+                    {
+                        var mgr = (ITfInputProcessorProfileMgr)Marshal.GetObjectForIUnknown(ptr);
+                        IEnumTfInputProcessorProfiles en;
+                        if (mgr.EnumProfiles(0x0404, out en) == 0 && en != null)
+                        {
+                            var buf = new TF_INPUTPROCESSORPROFILE[1];
+                            uint fetched;
+                            while (en.Next(1, buf, out fetched) == 0 && fetched == 1)
+                            {
+                                if (buf[0].clsid == CLSID_ASUS_SMART_INPUT && (buf[0].dwFlags & TF_IPP_FLAG_ENABLED) != 0)
+                                    return true;
+                            }
+                        }
+                    }
+                }
+                finally
+                {
+                    if (ptr != IntPtr.Zero) Marshal.Release(ptr);
+                }
+
+                try
+                {
+                    using (RegistryKey key = Registry.LocalMachine.OpenSubKey(
+                        @"SOFTWARE\Microsoft\CTF\TIP\{D9012138-88BF-46F4-B599-E69D8BA2FED6}\LanguageProfile\0x00000404\{2939307A-285F-47F9-B909-8089DF8A7FDD}", false))
+                    {
+                        if (key != null)
+                        {
+                            object enVal = key.GetValue("Enable");
+                            if (enVal == null || Convert.ToInt32(enVal) != 0)
+                                return true;
+                        }
+                    }
+                }
+                catch { }
+                return false;
+            }, false);
+
+            _asusInstalledCache = found;
+            return found;
+        }
+
+        public static bool ActivateTsfProfile(Guid clsid, Guid profile, ushort langId)
+        {
+            return RunInSta(() =>
+            {
+                IntPtr ptr = IntPtr.Zero;
+                try
+                {
+                    if (TF_CreateInputProcessorProfiles(out ptr) != 0 || ptr == IntPtr.Zero)
+                        return false;
+                    var mgr = (ITfInputProcessorProfileMgr)Marshal.GetObjectForIUnknown(ptr);
+                    Guid c = clsid;
+                    Guid p = profile;
+                    int hr = mgr.ActivateProfile(
+                        TF_PROFILETYPE_INPUTPROCESSOR,
+                        langId,
+                        ref c,
+                        ref p,
+                        IntPtr.Zero,
+                        TF_IPPMF_FORSESSION | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE);
+                    return hr == 0;
+                }
+                finally
+                {
+                    if (ptr != IntPtr.Zero) Marshal.Release(ptr);
+                }
+            }, false);
+        }
+
+        private static bool TrySetImeOpenAndNative(IntPtr fg, IntPtr focus, bool openStatus)
+        {
+            IntPtr imeWnd = ImmGetDefaultIMEWnd(focus);
+            if (imeWnd == IntPtr.Zero) imeWnd = ImmGetDefaultIMEWnd(fg);
+            if (imeWnd == IntPtr.Zero) return false;
+
+            IntPtr tmp;
+            IntPtr rOpen = SendMessageTimeout(imeWnd, WM_IME_CONTROL, (IntPtr)IMC_SETOPENSTATUS, (IntPtr)(openStatus ? 1 : 0), SMTO_ABORTIFHUNG, 65, out tmp);
+            if (openStatus)
+            {
+                IntPtr convMode = IntPtr.Zero;
+                SendMessageTimeout(imeWnd, WM_IME_CONTROL, (IntPtr)IMC_GETCONVERSIONMODE, IntPtr.Zero, SMTO_ABORTIFHUNG, 65, out convMode);
+                long newConv = convMode.ToInt64() | IME_CMODE_NATIVE;
+                SendMessageTimeout(imeWnd, WM_IME_CONTROL, (IntPtr)IMC_SETCONVERSIONMODE, (IntPtr)newConv, SMTO_ABORTIFHUNG, 65, out tmp);
+            }
+            return rOpen != IntPtr.Zero;
+        }
+
+        public static string FormatTargetPreference(TargetImePreference target)
+        {
+            switch (target)
+            {
+                case TargetImePreference.AsusSmartInput:
+                    return IsAsusSmartInputInstalled() ? "華碩中英混合" : "微軟注音(未裝華碩)";
+                case TargetImePreference.MicrosoftBopomofo:
+                    return "微軟注音";
+                default:
+                    return "目前繁中IME";
+            }
+        }
+
         public static string GetImeDiagnosticSummary()
+        {
+            return GetImeDiagnosticSummary(TargetImePreference.CurrentZhTwIme);
+        }
+
+        public static string GetImeDiagnosticSummary(TargetImePreference target)
         {
             IntPtr fg, focus, hkl;
             uint tid;
@@ -272,10 +471,9 @@ namespace ZhuyinAutoFix
             long conv;
             QueryImeOpenAndConv(fg, focus, out open, out conv, out ok);
             ImeState state = GetForegroundImeState();
-            string learned = string.IsNullOrEmpty(_lastWorkingAutoMethod) ? "自動探測" : FormatMethodName(_lastWorkingAutoMethod);
-            return string.Format("IME：{0} | Lang=0x{1:X4} | Open={2} | Conv=0x{3:X} | 切換鍵={4}",
-                state == ImeState.ChineseMode ? "中文模式" : (state == ImeState.EnglishMode ? "英數模式" : "未知"),
-                langId, open ? 1 : 0, conv, learned);
+            return string.Format("IME：{0} | Lang=0x{1:X4} | Open={2} | Conv=0x{3:X} | 目標={4}",
+                state == ImeState.ChineseMode ? "中文/混合" : (state == ImeState.EnglishMode ? "英數模式" : "未知"),
+                langId, open ? 1 : 0, conv, FormatTargetPreference(target));
         }
 
         public static ImeState GetForegroundImeState()
@@ -314,21 +512,49 @@ namespace ZhuyinAutoFix
         }
 
         /// <summary>
-        /// Switches the active window back to Traditional Chinese (zh-TW) Bopomofo Chinese mode.
-        /// Uses true hardware-scancode Shift taps (and verifies truthfully via IMC_GETCONVERSIONMODE
-        /// WITHOUT calling the lying IMC_SETCONVERSIONMODE in Auto mode!).
+        /// Switches the active window back to Traditional Chinese (zh-TW) target IME.
+        /// Supports directly activating ASUS Smart Input (Zhuyin+English mixed mode) or Microsoft Bopomofo via TSF.
         /// </summary>
         public static bool SwitchToChinese(ImeSwitchFallback mode, out string methodUsed)
         {
+            return SwitchToChinese(mode, TargetImePreference.CurrentZhTwIme, out methodUsed);
+        }
+
+        public static bool SwitchToChinese(ImeSwitchFallback mode, TargetImePreference target, out string methodUsed)
+        {
             methodUsed = "";
+
+            IntPtr fg, focus, hkl;
+            uint tid;
+            if (!GetTargetWindowInfo(out fg, out focus, out tid, out hkl))
+                return false;
+
+            // Preferred path: ASUS Smart Input (注音英文混合模式 = ASUS TIP + Open=1 + Native)
+            if (target == TargetImePreference.AsusSmartInput && IsAsusSmartInputInstalled())
+            {
+                return SwitchToAsusMixedMode(mode, out methodUsed);
+            }
+
+            // Explicit Microsoft Bopomofo target: activate MS Bopomofo TIP first via TSF
+            if (target == TargetImePreference.MicrosoftBopomofo)
+            {
+                ReleaseModifiers();
+                Thread.Sleep(20);
+                ActivateTsfProfile(CLSID_MS_BOPOMOFO, PROFILE_MS_BOPOMOFO, 0x0404);
+                Thread.Sleep(55);
+                if (GetForegroundImeState() == ImeState.ChineseMode)
+                {
+                    methodUsed = "微軟注音";
+                    return true;
+                }
+            }
+
             if (GetForegroundImeState() == ImeState.ChineseMode)
             {
                 methodUsed = "已是中文";
                 return true;
             }
 
-            IntPtr fg, focus, hkl;
-            uint tid;
             if (!GetTargetWindowInfo(out fg, out focus, out tid, out hkl))
                 return false;
 
@@ -423,6 +649,76 @@ namespace ZhuyinAutoFix
             return false;
         }
 
+        private static bool SwitchToAsusMixedMode(ImeSwitchFallback mode, out string methodUsed)
+        {
+            methodUsed = "";
+            ReleaseModifiers();
+            Thread.Sleep(20);
+
+            // Step 1: Always activate ASUS Smart Input TIP via TSF session-wide API.
+            // This recovers cleanly from EN-US (0x0409), Microsoft Bopomofo, or any other layout!
+            ActivateTsfProfile(CLSID_ASUS_SMART_INPUT, PROFILE_ASUS_SMART_INPUT, 0x0404);
+            Thread.Sleep(60);
+
+            IntPtr fg, focus, hkl;
+            uint tid;
+            if (!GetTargetWindowInfo(out fg, out focus, out tid, out hkl))
+                return false;
+
+            // Step 2: If foreground layout is still not 0x0404, nudge via WM_INPUTLANGCHANGEREQUEST then re-activate ASUS TIP
+            int langId = (int)(hkl.ToInt64() & 0xFFFF);
+            if (langId != 0x0404)
+            {
+                IntPtr zhHkl = FindZhTwHkl();
+                if (zhHkl != IntPtr.Zero)
+                {
+                    PostMessage(focus, WM_INPUTLANGCHANGEREQUEST, IntPtr.Zero, zhHkl);
+                    if (focus != fg)
+                        PostMessage(fg, WM_INPUTLANGCHANGEREQUEST, IntPtr.Zero, zhHkl);
+                    Thread.Sleep(55);
+                    ActivateTsfProfile(CLSID_ASUS_SMART_INPUT, PROFILE_ASUS_SMART_INPUT, 0x0404);
+                    Thread.Sleep(55);
+                }
+            }
+
+            // Step 3: Ensure ASUS Smart Input is in Zhuyin+English Mixed Mode (Open=1, Native=1).
+            // If user accidentally tapped Shift into ASUS English mode (Open=0), IMC_SETOPENSTATUS=1 restores it immediately!
+            if (GetForegroundImeState() == ImeState.ChineseMode)
+            {
+                methodUsed = "華碩中英混合";
+                return true;
+            }
+
+            GetTargetWindowInfo(out fg, out focus, out tid, out hkl);
+            TrySetImeOpenAndNative(fg, focus, true);
+            if (WaitForChineseMode(130))
+            {
+                methodUsed = "華碩中英混合";
+                return true;
+            }
+
+            if (mode == ImeSwitchFallback.ApiOnly)
+                return false;
+
+            // Fallback 1: Ctrl+Space (verified to toggle ASUS Smart Input Open=0 <-> Open=1)
+            SendKeyChordHuman(VK_LCONTROL, VK_SPACE);
+            if (WaitForChineseMode(150))
+            {
+                methodUsed = "華碩中英混合(Ctrl+Space)";
+                return true;
+            }
+
+            // Fallback 2: Shift tap
+            ExecuteToggleMethod(mode == ImeSwitchFallback.LeftShift ? "LSHIFT_SCAN" : "RSHIFT_SCAN");
+            if (WaitForChineseMode(150))
+            {
+                methodUsed = "華碩中英混合(Shift)";
+                return true;
+            }
+
+            return false;
+        }
+
         private static void AddUnique(List<string> list, string item)
         {
             if (!list.Contains(item)) list.Add(item);
@@ -481,11 +777,32 @@ namespace ZhuyinAutoFix
 
         public static void SwitchToEnglish(ImeSwitchFallback mode)
         {
+            SwitchToEnglish(mode, TargetImePreference.CurrentZhTwIme);
+        }
+
+        public static void SwitchToEnglish(ImeSwitchFallback mode, TargetImePreference target)
+        {
             if (GetForegroundImeState() == ImeState.EnglishMode)
                 return;
 
             ReleaseModifiers();
             Thread.Sleep(20);
+
+            if (target == TargetImePreference.AsusSmartInput && IsAsusSmartInputInstalled())
+            {
+                IntPtr fg, focus, hkl;
+                uint tid;
+                if (GetTargetWindowInfo(out fg, out focus, out tid, out hkl))
+                {
+                    TrySetImeOpenAndNative(fg, focus, false);
+                    Thread.Sleep(60);
+                    if (GetForegroundImeState() == ImeState.EnglishMode)
+                        return;
+                }
+                ExecuteToggleMethod("CTRL_SPACE");
+                Thread.Sleep(60);
+                return;
+            }
 
             if (mode == ImeSwitchFallback.RightShift)
                 ExecuteToggleMethod("RSHIFT_SCAN");

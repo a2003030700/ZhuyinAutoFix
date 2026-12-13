@@ -415,6 +415,13 @@ namespace ZhuyinAutoFix
             check("AutoUpdater ChooseBestAsset (ArrayList) prefers exe", picked != null && picked["name"].ToString() == "ZhuyinAutoFix.exe",
                 picked != null ? picked["name"].ToString() : "NULL");
 
+            // 6. TSF Target IME detection & formatting checks (read-only)
+            bool hasAsus = Win32Ime.IsAsusSmartInputInstalled();
+            string asusLabel = Win32Ime.FormatTargetPreference(TargetImePreference.AsusSmartInput);
+            string msLabel = Win32Ime.FormatTargetPreference(TargetImePreference.MicrosoftBopomofo);
+            check("TargetImePreference formatting", !string.IsNullOrEmpty(asusLabel) && msLabel == "微軟注音",
+                string.Format("hasAsus={0}, asusLabel='{1}', msLabel='{2}'", hasAsus, asusLabel, msLabel));
+
             sb.AppendLine(string.Format("=== SUMMARY: {0} passed, {1} failed ===", passed, failed));
 
             string report = sb.ToString();

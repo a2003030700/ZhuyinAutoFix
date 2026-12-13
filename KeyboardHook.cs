@@ -87,6 +87,7 @@ namespace ZhuyinAutoFix
         public bool AutoSwitchIme { get; set; }
         public bool PreserveImeUnderline { get; set; }
         public ImeSwitchFallback SwitchFallback { get; set; }
+        public TargetImePreference TargetIme { get; set; }
         public IntPtr ExcludedControlHandle { get; set; }
 
         public event EventHandler<ConversionEventArgs> ConversionOccurred;
@@ -99,6 +100,9 @@ namespace ZhuyinAutoFix
             AutoSwitchIme = true;
             PreserveImeUnderline = true;
             SwitchFallback = ImeSwitchFallback.AutoDetect;
+            TargetIme = Win32Ime.IsAsusSmartInputInstalled()
+                ? TargetImePreference.AsusSmartInput
+                : TargetImePreference.CurrentZhTwIme;
             _kbProc = KeyboardHookCallback;
             _mouseProc = MouseHookCallback;
         }
@@ -149,6 +153,7 @@ namespace ZhuyinAutoFix
             _cachedIsPasswordField = false;
             _cachedIsFullscreenD3D = false;
             _lastFullscreenCheckUtc = DateTime.MinValue;
+            Win32Ime.ClearTsfCache();
             _engine.ClearSuppression();
             _engine.Reset();
 
@@ -454,12 +459,12 @@ namespace ZhuyinAutoFix
                     // Switch IME to Chinese FIRST, then replay the exact Daqian keystrokes into Microsoft Bopomofo!
                     // This preserves the native dotted underline (預組虛線) so the user can pick homophones with arrow keys
                     // and Microsoft Bopomofo can auto-correct as the user keeps typing!
-                    switched = Win32Ime.SwitchToChinese(SwitchFallback, out methodUsed);
+                    switched = Win32Ime.SwitchToChinese(SwitchFallback, TargetIme, out methodUsed);
                     if (switched)
                     {
                         if (turnedOffCaps)
                             methodUsed = string.IsNullOrEmpty(methodUsed) ? "關閉CapsLock" : methodUsed + "+關閉CapsLock";
-                        Thread.Sleep(30);
+                        Thread.Sleep(35);
                         Win32Ime.ReplayDaqianChars(result.RawText);
                         Thread.Sleep(12);
                         replayedInIme = true;
@@ -474,7 +479,7 @@ namespace ZhuyinAutoFix
 
                     if (AutoSwitchIme && !switched)
                     {
-                        switched = Win32Ime.SwitchToChinese(SwitchFallback, out methodUsed);
+                        switched = Win32Ime.SwitchToChinese(SwitchFallback, TargetIme, out methodUsed);
                         Thread.Sleep(25);
                     }
 
@@ -541,7 +546,7 @@ namespace ZhuyinAutoFix
                     Thread.Sleep(20);
                     Win32Ime.SendBackspaces(zh.Length);
                     Thread.Sleep(20);
-                    Win32Ime.SwitchToEnglish(SwitchFallback);
+                    Win32Ime.SwitchToEnglish(SwitchFallback, TargetIme);
                     Thread.Sleep(25);
                     Win32Ime.SendUnicodeString(raw);
                     RaiseConversion("已還原", zh, "", raw, false, "");

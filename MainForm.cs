@@ -10,6 +10,7 @@ namespace ZhuyinAutoFix
     public class MainForm : Form
     {
         private const string StartupRegKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
+        private const string SettingsRegKey = @"SOFTWARE\ZhuyinAutoFix";
         private const string AppName = "ZhuyinAutoFix";
 
         private readonly ZhuyinEngine _engine;
@@ -33,6 +34,8 @@ namespace ZhuyinAutoFix
         private CheckBox _chkStartup;
         private ComboBox _cmbMinSyl;
         private ComboBox _cmbFallback;
+        private ComboBox _cmbTargetIme;
+        private Button _btnTestSwitch;
 
         private TextBox _txtDemoInput;
         private Label _lblDemoZhuyin;
@@ -167,8 +170,8 @@ namespace ZhuyinAutoFix
         private void InitializeUi()
         {
             this.Text = "注音防亂碼小幫手 (ZhuyinAutoFix v" + AutoUpdater.CurrentVersion + ")";
-            this.Size = new Size(640, 720);
-            this.MinimumSize = new Size(600, 670);
+            this.Size = new Size(640, 756);
+            this.MinimumSize = new Size(600, 706);
             this.StartPosition = FormStartPosition.CenterScreen;
             this.Font = new Font("Microsoft JhengHei UI", 9.5f);
             this.BackColor = Color.FromArgb(247, 249, 252);
@@ -263,13 +266,13 @@ namespace ZhuyinAutoFix
             {
                 Text = "核心設定與快捷鍵",
                 Location = new Point(14, 10),
-                Size = new Size(592, 194),
+                Size = new Size(592, 226),
                 BackColor = Color.White
             };
 
             _chkEnabled = new CheckBox
             {
-                Text = "啟用即時偵測（英數模式下打注音亂碼時，自動轉中文並切回中文）",
+                Text = "啟用即時偵測（英數模式下打注音亂碼時，自動轉中文並切回目標輸入法）",
                 Checked = true,
                 AutoSize = true,
                 Location = new Point(14, 24)
@@ -277,7 +280,7 @@ namespace ZhuyinAutoFix
 
             _chkAutoSwitch = new CheckBox
             {
-                Text = "修正亂碼後自動切換回中文輸入法",
+                Text = "修正亂碼後自動切換回目標中文輸入法",
                 Checked = true,
                 AutoSize = true,
                 Location = new Point(14, 49)
@@ -293,22 +296,47 @@ namespace ZhuyinAutoFix
 
             _chkPreserveUnderline = new CheckBox
             {
-                Text = "保留微軟注音底下虛線（交由注音重組，可直接按方向鍵選同音字）",
+                Text = "保留輸入法底下虛線（交由華碩／微軟注音重組，可直接按方向鍵選同音字）",
                 Checked = true,
                 AutoSize = true,
                 Location = new Point(14, 74)
             };
 
+            var lblTargetIme = new Label
+            {
+                Text = "目標輸入法：",
+                AutoSize = true,
+                Location = new Point(14, 106)
+            };
+            _cmbTargetIme = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Location = new Point(100, 102),
+                Width = 476
+            };
+            bool hasAsus = Win32Ime.IsAsusSmartInputInstalled();
+            _cmbTargetIme.Items.AddRange(new object[] {
+                hasAsus
+                    ? "華碩智慧輸入法（注音英文混合模式，推薦）"
+                    : "華碩智慧輸入法（本機未安裝，將自動退回微軟注音）",
+                "微軟注音（中文模式）",
+                "維持目前繁中輸入法（相容舊版）"
+            });
+            TargetImePreference savedTarget = LoadSavedTargetIme(hasAsus);
+            _monitor.TargetIme = savedTarget;
+            _cmbTargetIme.SelectedIndex = savedTarget == TargetImePreference.AsusSmartInput ? 0
+                : (savedTarget == TargetImePreference.MicrosoftBopomofo ? 1 : 2);
+
             var lblMinSyl = new Label
             {
                 Text = "判定模式：",
                 AutoSize = true,
-                Location = new Point(14, 106)
+                Location = new Point(14, 138)
             };
             _cmbMinSyl = new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
-                Location = new Point(88, 102),
+                Location = new Point(88, 134),
                 Width = 200
             };
             _cmbMinSyl.Items.AddRange(new object[] {
@@ -322,12 +350,12 @@ namespace ZhuyinAutoFix
             {
                 Text = "切換方式：",
                 AutoSize = true,
-                Location = new Point(300, 106)
+                Location = new Point(300, 138)
             };
             _cmbFallback = new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
-                Location = new Point(374, 102),
+                Location = new Point(374, 134),
                 Width = 202
             };
             _cmbFallback.Items.AddRange(new object[] {
@@ -344,7 +372,7 @@ namespace ZhuyinAutoFix
                 Text = "Windows 開機自動啟動（常駐系統匣）",
                 Checked = IsStartupEnabled(),
                 AutoSize = true,
-                Location = new Point(14, 136)
+                Location = new Point(14, 168)
             };
 
             var lblHotkeys = new Label
@@ -353,11 +381,12 @@ namespace ZhuyinAutoFix
                 ForeColor = Color.FromArgb(71, 85, 105),
                 Font = new Font("Microsoft JhengHei UI", 8.5f),
                 AutoSize = true,
-                Location = new Point(14, 164)
+                Location = new Point(14, 196)
             };
 
             grpSettings.Controls.AddRange(new Control[] {
                 _chkEnabled, _chkAutoSwitch, _chkNotify, _chkPreserveUnderline,
+                lblTargetIme, _cmbTargetIme,
                 lblMinSyl, _cmbMinSyl, lblFallback, _cmbFallback,
                 _chkStartup, lblHotkeys
             });
@@ -368,7 +397,7 @@ namespace ZhuyinAutoFix
             {
                 Text = string.Format("亂碼即時轉換預覽（內建詞庫：{0} 個注音音節 + {1:N0} 筆繁中詞彙）",
                     _engine.SingleCount, _engine.PhraseCount),
-                Location = new Point(14, 212),
+                Location = new Point(14, 244),
                 Size = new Size(592, 122),
                 BackColor = Color.White
             };
@@ -410,8 +439,8 @@ namespace ZhuyinAutoFix
             // 3. Live Typing Sandbox
             var grpLive = new GroupBox
             {
-                Text = "實戰打字測試框（切到英數模式，試打 u.3、tj0 、h94、su3 或 u 284 看看即時轉換！）",
-                Location = new Point(14, 342),
+                Text = "實戰打字測試框（切到英數或誤按 Shift 後，試打 u.3、tj0 、h94、su3 看看自動切回！）",
+                Location = new Point(14, 374),
                 Size = new Size(592, 92),
                 BackColor = Color.White
             };
@@ -420,23 +449,23 @@ namespace ZhuyinAutoFix
             {
                 Multiline = true,
                 Location = new Point(14, 24),
-                Size = new Size(452, 58),
+                Size = new Size(444, 58),
                 Font = new Font("Microsoft JhengHei UI", 11f)
             };
 
-            var btnTestSwitch = new Button
+            _btnTestSwitch = new Button
             {
-                Text = "測試切回中文",
-                Location = new Point(474, 24),
-                Size = new Size(104, 58),
+                Text = GetTestSwitchButtonText(_monitor.TargetIme),
+                Location = new Point(466, 24),
+                Size = new Size(112, 58),
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Color.FromArgb(14, 148, 136),
                 ForeColor = Color.White,
                 Font = new Font("Microsoft JhengHei UI", 9f, FontStyle.Bold),
                 Cursor = Cursors.Hand
             };
-            btnTestSwitch.FlatAppearance.BorderSize = 0;
-            btnTestSwitch.Click += (s, e) =>
+            _btnTestSwitch.FlatAppearance.BorderSize = 0;
+            _btnTestSwitch.Click += (s, e) =>
             {
                 _txtLiveTest.Focus();
                 ThreadPool.QueueUserWorkItem(_ =>
@@ -445,21 +474,22 @@ namespace ZhuyinAutoFix
                     {
                         Thread.Sleep(60);
                         string method;
-                        bool ok = Win32Ime.SwitchToChinese(_monitor.SwitchFallback, out method);
-                        _monitor.RaiseConversion("手動測試", "英數模式", "", ok ? "已切回中文" : "切換失敗", ok, method);
+                        bool ok = Win32Ime.SwitchToChinese(_monitor.SwitchFallback, _monitor.TargetIme, out method);
+                        string targetText = Win32Ime.FormatTargetPreference(_monitor.TargetIme);
+                        _monitor.RaiseConversion("手動測試", "英數模式", "", ok ? ("已切回 " + targetText) : "切換失敗", ok, method);
                     });
                 });
             };
 
             grpLive.Controls.Add(_txtLiveTest);
-            grpLive.Controls.Add(btnTestSwitch);
+            grpLive.Controls.Add(_btnTestSwitch);
             content.Controls.Add(grpLive);
 
             // 4. Conversion Log
             var grpLog = new GroupBox
             {
                 Text = "最近轉換紀錄",
-                Location = new Point(14, 442),
+                Location = new Point(14, 474),
                 Size = new Size(592, 134),
                 BackColor = Color.White
             };
@@ -544,6 +574,16 @@ namespace ZhuyinAutoFix
                 _monitor.PreserveImeUnderline = _chkPreserveUnderline.Checked;
             };
 
+            _cmbTargetIme.SelectedIndexChanged += (s, e) =>
+            {
+                if (_cmbTargetIme.SelectedIndex == 0) _monitor.TargetIme = TargetImePreference.AsusSmartInput;
+                else if (_cmbTargetIme.SelectedIndex == 1) _monitor.TargetIme = TargetImePreference.MicrosoftBopomofo;
+                else _monitor.TargetIme = TargetImePreference.CurrentZhTwIme;
+                SaveTargetIme(_monitor.TargetIme);
+                _btnTestSwitch.Text = GetTestSwitchButtonText(_monitor.TargetIme);
+                UpdateStatusBanner();
+            };
+
             _cmbMinSyl.SelectedIndexChanged += (s, e) =>
             {
                 int[] modes = { 0, 6, 8 };
@@ -587,7 +627,7 @@ namespace ZhuyinAutoFix
             {
                 if (this.Visible && this.WindowState != FormWindowState.Minimized)
                 {
-                    _lblImeDiag.Text = Win32Ime.GetImeDiagnosticSummary();
+                    _lblImeDiag.Text = Win32Ime.GetImeDiagnosticSummary(_monitor.TargetIme);
                 }
             };
             _diagTimer.Start();
@@ -610,12 +650,13 @@ namespace ZhuyinAutoFix
 
         private void UpdateStatusBanner()
         {
+            string targetLabel = Win32Ime.FormatTargetPreference(_monitor.TargetIme);
             if (_monitor.Enabled)
             {
-                _lblStatus.Text = "● 監控中（英數誤打注音將自動轉換）";
+                _lblStatus.Text = "● 監控中（英數誤打注音 → 自動切回 " + targetLabel + "）";
                 _lblStatus.ForeColor = Color.FromArgb(94, 234, 212);
                 _trayIcon.Icon = _iconActive;
-                _trayIcon.Text = "注音防亂碼小幫手 (監控中)";
+                _trayIcon.Text = "注音防亂碼小幫手 (" + targetLabel + ")";
             }
             else
             {
@@ -739,7 +780,7 @@ namespace ZhuyinAutoFix
                             if (_monitor.PreserveImeUnderline && _monitor.AutoSwitchIme && selected.Length <= 60 && IsAllDaqianKeys(selected))
                             {
                                 Win32Ime.TurnOffCapsLockIfOn();
-                                switched = Win32Ime.SwitchToChinese(_monitor.SwitchFallback, out method);
+                                switched = Win32Ime.SwitchToChinese(_monitor.SwitchFallback, _monitor.TargetIme, out method);
                                 if (switched)
                                 {
                                     Win32Ime.SendBackspaces(1); // deletes highlighted selection
@@ -761,7 +802,7 @@ namespace ZhuyinAutoFix
                                 Thread.Sleep(55);
 
                                 if (_monitor.AutoSwitchIme && !switched)
-                                    switched = Win32Ime.SwitchToChinese(_monitor.SwitchFallback, out method);
+                                    switched = Win32Ime.SwitchToChinese(_monitor.SwitchFallback, _monitor.TargetIme, out method);
                             }
 
                             _monitor.RaiseConversion(replayed ? "選取虛線重組" : "選取轉換", selected, zhuyin, chinese, switched, method);
@@ -999,6 +1040,50 @@ namespace ZhuyinAutoFix
                     });
                 }
             });
+        }
+
+        private static string GetTestSwitchButtonText(TargetImePreference target)
+        {
+            if (target == TargetImePreference.AsusSmartInput && Win32Ime.IsAsusSmartInputInstalled())
+                return "測試切回\n華碩混合";
+            if (target == TargetImePreference.MicrosoftBopomofo)
+                return "測試切回\n微軟注音";
+            return "測試切回中文";
+        }
+
+        private static TargetImePreference LoadSavedTargetIme(bool hasAsus)
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(SettingsRegKey, false))
+                {
+                    if (key != null)
+                    {
+                        object val = key.GetValue("TargetIme");
+                        if (val != null)
+                        {
+                            TargetImePreference parsed;
+                            if (Enum.TryParse(val.ToString(), true, out parsed))
+                                return parsed;
+                        }
+                    }
+                }
+            }
+            catch { }
+            return hasAsus ? TargetImePreference.AsusSmartInput : TargetImePreference.CurrentZhTwIme;
+        }
+
+        private static void SaveTargetIme(TargetImePreference target)
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsRegKey))
+                {
+                    if (key != null)
+                        key.SetValue("TargetIme", target.ToString());
+                }
+            }
+            catch { }
         }
 
         private static bool IsStartupEnabled()
