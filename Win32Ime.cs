@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Windows.Automation;
 using Microsoft.Win32;
 
 namespace ZhuyinAutoFix
@@ -66,6 +67,21 @@ namespace ZhuyinAutoFix
 
         private static string _lastWorkingAutoMethod = null;
         private static bool? _asusInstalledCache = null;
+
+        // Real-time Windows 11 System Tray Input Indicator cache (0.00ms cached read via UIA)
+        // Solves ASUS Smart Input keeping Open=1, Conv=0x1 even when Shift toggles it to English mode!
+        private static readonly object _trayLock = new object();
+        private static AutomationElement _cachedTrayModeBtn = null;
+        private static AutomationElement _cachedTrayLangBtn = null;
+        private static volatile bool _trayWatcherStarted = false;
+        private static volatile bool _trayHasData = false;
+        private static volatile bool _trayIsAsusActive = false;
+        private static volatile bool _trayIsAsusMixed = false;
+        private static volatile bool _trayIsAsusEnglish = false;
+        private static volatile string _trayModeLabel = "";
+        private static volatile int _trayLastUpdateTick = 0;
+        private static readonly AutoResetEvent _trayWakeEvent = new AutoResetEvent(false);
+        private static volatile bool _trayForceRescanNext = false;
 
         private const uint TF_PROFILETYPE_INPUTPROCESSOR = 1;
         private const uint TF_IPPMF_FORSESSION = 0x20000000;
@@ -181,6 +197,9 @@ namespace ZhuyinAutoFix
             public int type;
             public INPUTUNION u;
         }
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
 
         [DllImport("user32.dll")]
         public static extern IntPtr GetForegroundWindow();
@@ -322,6 +341,210 @@ namespace ZhuyinAutoFix
         public static void ClearTsfCache()
         {
             _asusInstalledCache = null;
+            lock (_trayLock)
+            {
+                _cachedTrayModeBtn = null;
+                _cachedTrayLangBtn = null;
+            }
+            RequestTrayRefreshAsync(20, true);
+        }
+
+        public static void StartTrayImeWatcher()
+        {
+            if (_trayWatcherStarted) return;
+            _trayWatcherStarted = true;
+            var t = new Thread(() =>
+            {
+                while (true)
+                {
+                    try
+                    {
+                        bool force = _trayForceRescanNext;
+                        _trayForceRescanNext = false;
+                        RefreshTrayImeStateNow(force);
+                    }
+                    catch { }
+                    _trayWakeEvent.WaitOne(220);
+                }
+            });
+            t.IsBackground = true;
+            t.SetApartmentState(ApartmentState.MTA);
+            t.Start();
+        }
+
+        public static void RequestTrayRefreshAsync(int delayMs = 35, bool forceRescan = false)
+        {
+            if (!_trayWatcherStarted)
+                StartTrayImeWatcher();
+            if (forceRescan)
+                _trayForceRescanNext = true;
+
+            if (delayMs <= 0)
+            {
+                _trayWakeEvent.Set();
+                return;
+            }
+
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    Thread.Sleep(delayMs);
+                    _trayWakeEvent.Set();
+                }
+                catch { }
+            });
+        }
+
+        public static void ParseTrayIndicatorText(string langText, string modeText, out bool isAsus, out bool isMixed, out bool isEnglish, out string shortLabel)
+        {
+            langText = langText ?? "";
+            modeText = modeText ?? "";
+
+            isAsus = langText.Contains("華碩") || langText.IndexOf("ASUS", StringComparison.OrdinalIgnoreCase) >= 0;
+            bool modeMixed = modeText.Contains("混合") || modeText.Contains("注音") ||
+                             modeText.IndexOf("Mixed", StringComparison.OrdinalIgnoreCase) >= 0;
+            bool modeChinese = modeText.Contains("中文") || modeText.IndexOf("Chinese", StringComparison.OrdinalIgnoreCase) >= 0;
+            bool modeEnglish = modeText.Contains("英文模式") || modeText.Contains("英數") ||
+                               modeText.IndexOf("English", StringComparison.OrdinalIgnoreCase) >= 0;
+
+            isMixed = modeMixed || (modeChinese && !modeEnglish);
+            isEnglish = modeEnglish && !modeMixed;
+
+            if (isAsus)
+            {
+                if (isMixed) shortLabel = "華碩(中英混合)";
+                else if (isEnglish) shortLabel = "華碩(英文模式)";
+                else shortLabel = "華碩注音";
+            }
+            else if (langText.Contains("微軟注音") || langText.IndexOf("Bopomofo", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                shortLabel = isEnglish ? "微軟注音(英)" : "微軟注音(中)";
+            }
+            else if (langText.Contains("英文") || langText.IndexOf("English", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                shortLabel = "英文鍵盤";
+            }
+            else
+            {
+                shortLabel = "";
+            }
+        }
+
+        public static bool RefreshTrayImeStateNow(bool forceRescan)
+        {
+            lock (_trayLock)
+            {
+                try
+                {
+                    string modeName = null;
+                    string langName = null;
+
+                    if (!forceRescan && _cachedTrayLangBtn != null)
+                    {
+                        try
+                        {
+                            langName = _cachedTrayLangBtn.Current.Name ?? "";
+                            if (!IsTrayInputIndicator(langName))
+                                langName = null;
+                        }
+                        catch
+                        {
+                            _cachedTrayLangBtn = null;
+                            langName = null;
+                        }
+                    }
+
+                    if (!forceRescan && _cachedTrayModeBtn != null)
+                    {
+                        try
+                        {
+                            modeName = _cachedTrayModeBtn.Current.Name ?? "";
+                            if (!IsTrayInputIndicator(modeName) || IsTrayLayoutSelector(modeName))
+                                modeName = null;
+                        }
+                        catch
+                        {
+                            _cachedTrayModeBtn = null;
+                            modeName = null;
+                        }
+                    }
+
+                    // Rescan taskbar tray icons if cache is empty or became stale (e.g. after switching EN-US <-> ASUS)
+                    if (forceRescan || langName == null || (IsAsusText(langName) && modeName == null))
+                    {
+                        _cachedTrayLangBtn = null;
+                        _cachedTrayModeBtn = null;
+                        langName = "";
+                        modeName = "";
+
+                        IntPtr tray = FindWindow("Shell_TrayWnd", null);
+                        if (tray != IntPtr.Zero)
+                        {
+                            var root = AutomationElement.FromHandle(tray);
+                            var cond = new AndCondition(
+                                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
+                                new PropertyCondition(AutomationElement.AutomationIdProperty, "SystemTrayIcon"));
+                            var btns = root.FindAll(TreeScope.Descendants, cond);
+                            for (int i = 0; i < btns.Count; i++)
+                            {
+                                AutomationElement b = btns[i];
+                                string n;
+                                try { n = b.Current.Name ?? ""; } catch { continue; }
+                                if (!IsTrayInputIndicator(n)) continue;
+                                if (IsTrayLayoutSelector(n))
+                                {
+                                    _cachedTrayLangBtn = b;
+                                    langName = n;
+                                }
+                                else
+                                {
+                                    _cachedTrayModeBtn = b;
+                                    modeName = n;
+                                }
+                            }
+                        }
+                    }
+
+                    if (!string.IsNullOrEmpty(langName) || !string.IsNullOrEmpty(modeName))
+                    {
+                        bool isAsus, isMixed, isEnglish;
+                        string shortLabel;
+                        ParseTrayIndicatorText(langName, modeName, out isAsus, out isMixed, out isEnglish, out shortLabel);
+                        _trayIsAsusActive = isAsus;
+                        _trayIsAsusMixed = isAsus && isMixed;
+                        _trayIsAsusEnglish = isAsus && isEnglish;
+                        _trayModeLabel = shortLabel;
+                        _trayHasData = true;
+                        _trayLastUpdateTick = Environment.TickCount;
+                        return true;
+                    }
+                }
+                catch { }
+                return false;
+            }
+        }
+
+        private static bool IsTrayInputIndicator(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            return name.Contains("輸入指示器") ||
+                   name.IndexOf("Input Indicator", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static bool IsTrayLayoutSelector(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            return name.Contains("要切換輸入方式") ||
+                   name.Contains("Windows 鍵") ||
+                   name.IndexOf("Windows key", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   name.IndexOf("switch input methods", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static bool IsAsusText(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return false;
+            return text.Contains("華碩") || text.IndexOf("ASUS", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         private static T RunInSta<T>(Func<T> func, T fallback)
@@ -471,8 +694,11 @@ namespace ZhuyinAutoFix
             long conv;
             QueryImeOpenAndConv(fg, focus, out open, out conv, out ok);
             ImeState state = GetForegroundImeState();
+            string stateLabel = state == ImeState.ChineseMode ? "中文/混合" : (state == ImeState.EnglishMode ? "英數模式" : "未知");
+            if (_trayHasData && !string.IsNullOrEmpty(_trayModeLabel))
+                stateLabel = _trayModeLabel;
             return string.Format("IME：{0} | Lang=0x{1:X4} | Open={2} | Conv=0x{3:X} | 目標={4}",
-                state == ImeState.ChineseMode ? "中文/混合" : (state == ImeState.EnglishMode ? "英數模式" : "未知"),
+                stateLabel,
                 langId, open ? 1 : 0, conv, FormatTargetPreference(target));
         }
 
@@ -493,7 +719,20 @@ namespace ZhuyinAutoFix
                 return ImeState.Unknown;
 
             bool isNative = (conv & IME_CMODE_NATIVE) != 0;
-            return (open && isNative) ? ImeState.ChineseMode : ImeState.EnglishMode;
+            if (!open || !isNative)
+                return ImeState.EnglishMode;
+
+            // ASUS Smart Input keeps Open=1, Conv=0x1 even when Shift switches it into pure English mode!
+            // Check our cached 0ms Windows Tray Input Indicator state to accurately distinguish ASUS English vs Mixed mode.
+            if (_trayHasData && _trayIsAsusActive && unchecked(Environment.TickCount - _trayLastUpdateTick) < 3500)
+            {
+                if (_trayIsAsusEnglish)
+                    return ImeState.EnglishMode;
+                if (_trayIsAsusMixed)
+                    return ImeState.ChineseMode;
+            }
+
+            return ImeState.ChineseMode;
         }
 
         private static string FormatMethodName(string method)
@@ -658,7 +897,7 @@ namespace ZhuyinAutoFix
             // Step 1: Always activate ASUS Smart Input TIP via TSF session-wide API.
             // This recovers cleanly from EN-US (0x0409), Microsoft Bopomofo, or any other layout!
             ActivateTsfProfile(CLSID_ASUS_SMART_INPUT, PROFILE_ASUS_SMART_INPUT, 0x0404);
-            Thread.Sleep(60);
+            Thread.Sleep(65);
 
             IntPtr fg, focus, hkl;
             uint tid;
@@ -677,21 +916,61 @@ namespace ZhuyinAutoFix
                         PostMessage(fg, WM_INPUTLANGCHANGEREQUEST, IntPtr.Zero, zhHkl);
                     Thread.Sleep(55);
                     ActivateTsfProfile(CLSID_ASUS_SMART_INPUT, PROFILE_ASUS_SMART_INPUT, 0x0404);
-                    Thread.Sleep(55);
+                    Thread.Sleep(60);
                 }
             }
 
-            // Step 3: Ensure ASUS Smart Input is in Zhuyin+English Mixed Mode (Open=1, Native=1).
-            // If user accidentally tapped Shift into ASUS English mode (Open=0), IMC_SETOPENSTATUS=1 restores it immediately!
-            if (GetForegroundImeState() == ImeState.ChineseMode)
+            // Step 3: Ensure IME Open=1 (recovers from Ctrl+Space closing ASUS IME)
+            bool open, ok;
+            long conv;
+            GetTargetWindowInfo(out fg, out focus, out tid, out hkl);
+            QueryImeOpenAndConv(fg, focus, out open, out conv, out ok);
+            if (ok && !open)
             {
-                methodUsed = "華碩中英混合";
-                return true;
+                TrySetImeOpenAndNative(fg, focus, true);
+                Thread.Sleep(75);
+                QueryImeOpenAndConv(fg, focus, out open, out conv, out ok);
+                if (ok && !open && mode != ImeSwitchFallback.ApiOnly)
+                {
+                    SendKeyChordHuman(VK_LCONTROL, VK_SPACE);
+                    Thread.Sleep(110);
+                }
             }
 
-            GetTargetWindowInfo(out fg, out focus, out tid, out hkl);
-            TrySetImeOpenAndNative(fg, focus, true);
-            if (WaitForChineseMode(130))
+            // Step 4: CRITICAL — Verify the REAL ASUS mode via Windows Tray Input Indicator!
+            // ASUS Smart Input leaves Open=1, Conv=0x1 even when Shift switched it into pure English mode.
+            // If we don't check the real tray indicator, we'd mistakenly replay Daqian keys into ASUS English mode!
+            bool trayOk = RefreshTrayImeStateNow(true);
+            if (trayOk && _trayIsAsusActive)
+            {
+                if (_trayIsAsusMixed)
+                {
+                    methodUsed = "華碩中英混合";
+                    return true;
+                }
+
+                if (_trayIsAsusEnglish && mode != ImeSwitchFallback.ApiOnly)
+                {
+                    // Verified on real Chrome: hardware scancode Left Shift (0x2A) or Right Shift (0x36)
+                    // switches ASUS Smart Input cleanly between "英文模式" and "注音/英文混合模式"!
+                    ushort[] shiftScans = (mode == ImeSwitchFallback.RightShift)
+                        ? new ushort[] { 0x36, 0x2A }
+                        : new ushort[] { 0x2A, 0x36 };
+
+                    for (int i = 0; i < shiftScans.Length; i++)
+                    {
+                        SendScanCodeTapHuman(shiftScans[i]);
+                        if (WaitForAsusMixedTray(220))
+                        {
+                            methodUsed = shiftScans[i] == 0x2A ? "華碩中英混合(左Shift)" : "華碩中英混合(右Shift)";
+                            return true;
+                        }
+                    }
+                }
+            }
+
+            // Fallback if tray UIA is unavailable or still not Chinese
+            if (GetForegroundImeState() == ImeState.ChineseMode)
             {
                 methodUsed = "華碩中英混合";
                 return true;
@@ -700,23 +979,28 @@ namespace ZhuyinAutoFix
             if (mode == ImeSwitchFallback.ApiOnly)
                 return false;
 
-            // Fallback 1: Ctrl+Space (verified to toggle ASUS Smart Input Open=0 <-> Open=1)
             SendKeyChordHuman(VK_LCONTROL, VK_SPACE);
             if (WaitForChineseMode(150))
             {
+                RefreshTrayImeStateNow(true);
                 methodUsed = "華碩中英混合(Ctrl+Space)";
                 return true;
             }
 
-            // Fallback 2: Shift tap
-            ExecuteToggleMethod(mode == ImeSwitchFallback.LeftShift ? "LSHIFT_SCAN" : "RSHIFT_SCAN");
-            if (WaitForChineseMode(150))
-            {
-                methodUsed = "華碩中英混合(Shift)";
-                return true;
-            }
-
             return false;
+        }
+
+        private static bool WaitForAsusMixedTray(int maxMs)
+        {
+            int waited = 0;
+            while (waited < maxMs)
+            {
+                Thread.Sleep(35);
+                waited += 35;
+                if (RefreshTrayImeStateNow(false) && _trayIsAsusActive && _trayIsAsusMixed)
+                    return true;
+            }
+            return RefreshTrayImeStateNow(true) && _trayIsAsusActive && _trayIsAsusMixed;
         }
 
         private static void AddUnique(List<string> list, string item)
@@ -790,6 +1074,13 @@ namespace ZhuyinAutoFix
 
             if (target == TargetImePreference.AsusSmartInput && IsAsusSmartInputInstalled())
             {
+                if (RefreshTrayImeStateNow(false) && _trayIsAsusActive && _trayIsAsusMixed)
+                {
+                    SendScanCodeTapHuman(mode == ImeSwitchFallback.RightShift ? (ushort)0x36 : (ushort)0x2A);
+                    Thread.Sleep(70);
+                    RefreshTrayImeStateNow(false);
+                    return;
+                }
                 IntPtr fg, focus, hkl;
                 uint tid;
                 if (GetTargetWindowInfo(out fg, out focus, out tid, out hkl))

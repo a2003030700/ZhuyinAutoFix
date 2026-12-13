@@ -110,6 +110,7 @@ namespace ZhuyinAutoFix
         public void Start()
         {
             if (_kbHook != IntPtr.Zero) return;
+            Win32Ime.StartTrayImeWatcher();
             using (Process curProc = Process.GetCurrentProcess())
             using (ProcessModule curMod = curProc.MainModule)
             {
@@ -175,6 +176,7 @@ namespace ZhuyinAutoFix
                 {
                     _inAddressBarMode = false;
                     _engine.Reset();
+                    Win32Ime.RequestTrayRefreshAsync(60);
                 }
             }
             return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
@@ -229,6 +231,7 @@ namespace ZhuyinAutoFix
                 if (_shiftPressedAlone)
                 {
                     _engine.Reset();
+                    Win32Ime.RequestTrayRefreshAsync(35);
                 }
                 _isShiftHeld = false;
                 _shiftPressedAlone = false;
@@ -301,10 +304,12 @@ namespace ZhuyinAutoFix
                 return CallNextHookEx(_kbHook, nCode, wParam, lParam);
             }
 
-            // Any Ctrl/Alt/Win shortcut resets typing buffer
+            // Any Ctrl/Alt/Win shortcut resets typing buffer (and may switch IME via Win+Space / Ctrl+Space)
             if (ctrlDown || altDown || winDown)
             {
                 _engine.Reset();
+                if (vk == Win32Ime.VK_SPACE || vk == Win32Ime.VK_LSHIFT || vk == Win32Ime.VK_RSHIFT)
+                    Win32Ime.RequestTrayRefreshAsync(80, true);
                 return CallNextHookEx(_kbHook, nCode, wParam, lParam);
             }
 
@@ -320,6 +325,7 @@ namespace ZhuyinAutoFix
                 _cachedIsPasswordField = Win32Ime.IsFocusedPasswordField();
                 _lastFullscreenCheckUtc = DateTime.MinValue;
                 _engine.Reset();
+                Win32Ime.RequestTrayRefreshAsync(50);
             }
 
             // Skip auto-replacement inside excluded preview textbox
@@ -464,9 +470,9 @@ namespace ZhuyinAutoFix
                     {
                         if (turnedOffCaps)
                             methodUsed = string.IsNullOrEmpty(methodUsed) ? "關閉CapsLock" : methodUsed + "+關閉CapsLock";
-                        Thread.Sleep(35);
+                        Thread.Sleep(50);
                         Win32Ime.ReplayDaqianChars(result.RawText);
-                        Thread.Sleep(12);
+                        Thread.Sleep(15);
                         replayedInIme = true;
                     }
                 }

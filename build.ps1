@@ -14,6 +14,7 @@ if (-not (Test-Path $resGz)) {
     throw "Missing $resGz. Run build_dict.py first."
 }
 
+$wpfDir = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\WPF"
 $cscArgs = @(
     "/nologo",
     "/target:winexe",
@@ -26,7 +27,9 @@ $cscArgs = @(
     "/reference:System.Core.dll",
     "/reference:System.Drawing.dll",
     "/reference:System.Windows.Forms.dll",
-    "/reference:System.Web.Extensions.dll"
+    "/reference:System.Web.Extensions.dll",
+    "/reference:$(Join-Path $wpfDir 'UIAutomationClient.dll')",
+    "/reference:$(Join-Path $wpfDir 'UIAutomationTypes.dll')"
 )
 if (Test-Path $iconPath) {
     $cscArgs += "/win32icon:$iconPath"
