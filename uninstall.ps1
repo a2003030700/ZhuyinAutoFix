@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     注音防亂碼小幫手（ZhuyinAutoFix）一鍵乾淨移除腳本
 .EXAMPLE

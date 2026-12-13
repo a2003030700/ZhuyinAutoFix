@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     注音防亂碼小幫手（ZhuyinAutoFix）一鍵安裝腳本（Windows 10 / 11，無須系統管理員權限）
 .EXAMPLE
