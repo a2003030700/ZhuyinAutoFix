@@ -176,7 +176,7 @@ namespace ZhuyinAutoFix
                 {
                     _inAddressBarMode = false;
                     _engine.Reset();
-                    Win32Ime.RequestTrayRefreshAsync(60);
+                    Win32Ime.RequestTrayRefreshAsync(25, false, 100);
                 }
             }
             return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
@@ -231,7 +231,7 @@ namespace ZhuyinAutoFix
                 if (_shiftPressedAlone)
                 {
                     _engine.Reset();
-                    Win32Ime.RequestTrayRefreshAsync(35);
+                    Win32Ime.RequestTrayRefreshAsync(10, false, 65);
                 }
                 _isShiftHeld = false;
                 _shiftPressedAlone = false;
@@ -309,7 +309,7 @@ namespace ZhuyinAutoFix
             {
                 _engine.Reset();
                 if (vk == Win32Ime.VK_SPACE || vk == Win32Ime.VK_LSHIFT || vk == Win32Ime.VK_RSHIFT)
-                    Win32Ime.RequestTrayRefreshAsync(80, true);
+                    Win32Ime.RequestTrayRefreshAsync(15, true, 95);
                 return CallNextHookEx(_kbHook, nCode, wParam, lParam);
             }
 
@@ -325,7 +325,7 @@ namespace ZhuyinAutoFix
                 _cachedIsPasswordField = Win32Ime.IsFocusedPasswordField();
                 _lastFullscreenCheckUtc = DateTime.MinValue;
                 _engine.Reset();
-                Win32Ime.RequestTrayRefreshAsync(50);
+                Win32Ime.RequestTrayRefreshAsync(15, false, 85);
             }
 
             // Skip auto-replacement inside excluded preview textbox
@@ -398,11 +398,12 @@ namespace ZhuyinAutoFix
 
             bool capsLockOn = Win32Ime.IsCapsLockOn();
 
-            // CRITICAL: Only monitor when active IME is positively in English mode!
-            // (On Windows 11, Microsoft Bopomofo in Chinese mode still types Chinese even with CapsLock ON;
-            //  ALL-CAPS gibberish like "W96J0 284EK 284" happens in English mode + CapsLock ON!)
+            // CRITICAL: Only monitor when active IME is positively in English mode,
+            // OR when ASUS Smart Input is active with CapsLock ON (verified: unlike MS Bopomofo,
+            // ASUS Hybrid mode outputs raw uppercase English gibberish like "SU3" when CapsLock is ON!).
             ImeState imeState = Win32Ime.GetForegroundImeState();
-            if (imeState != ImeState.EnglishMode)
+            bool asusCapsLockEnglish = capsLockOn && Win32Ime.IsAsusSmartInputActive();
+            if (imeState != ImeState.EnglishMode && !asusCapsLockEnglish)
             {
                 _engine.Reset();
                 return CallNextHookEx(_kbHook, nCode, wParam, lParam);
@@ -452,25 +453,25 @@ namespace ZhuyinAutoFix
                 if (backspaces > 0)
                 {
                     Win32Ime.SendBackspaces(backspaces);
-                    Thread.Sleep(22);
+                    Thread.Sleep(28);
                 }
 
-                // If CapsLock was accidentally ON, turn it OFF so replaying into Microsoft Bopomofo outputs Chinese!
+                // If CapsLock was accidentally ON, turn it OFF so replaying into ASUS/MS Bopomofo outputs Chinese!
                 bool turnedOffCaps = Win32Ime.TurnOffCapsLockIfOn();
 
                 bool replayedInIme = false;
 
                 if (PreserveImeUnderline && AutoSwitchIme)
                 {
-                    // Switch IME to Chinese FIRST, then replay the exact Daqian keystrokes into Microsoft Bopomofo!
+                    // Switch IME to Chinese FIRST, then replay the exact Daqian keystrokes into target IME!
                     // This preserves the native dotted underline (預組虛線) so the user can pick homophones with arrow keys
-                    // and Microsoft Bopomofo can auto-correct as the user keeps typing!
+                    // and the IME can auto-correct as the user keeps typing!
                     switched = Win32Ime.SwitchToChinese(SwitchFallback, TargetIme, out methodUsed);
                     if (switched)
                     {
                         if (turnedOffCaps)
                             methodUsed = string.IsNullOrEmpty(methodUsed) ? "關閉CapsLock" : methodUsed + "+關閉CapsLock";
-                        Thread.Sleep(50);
+                        Thread.Sleep(60);
                         Win32Ime.ReplayDaqianChars(result.RawText);
                         Thread.Sleep(15);
                         replayedInIme = true;

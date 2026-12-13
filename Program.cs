@@ -426,8 +426,8 @@ namespace ZhuyinAutoFix
             check("TargetImePreference formatting", !string.IsNullOrEmpty(asusLabel) && msLabel == "微軟注音",
                 string.Format("hasAsus={0}, asusLabel='{1}', msLabel='{2}'", hasAsus, asusLabel, msLabel));
 
-            bool tAsus1, tMix1, tEng1, tAsus2, tMix2, tEng2;
-            string tLbl1, tLbl2;
+            bool tAsus1, tMix1, tEng1, tAsus2, tMix2, tEng2, tAsus3, tMix3, tEng3, tAsus4, tMix4, tEng4;
+            string tLbl1, tLbl2, tLbl3, tLbl4;
             Win32Ime.ParseTrayIndicatorText(
                 "系統匣輸入指示器 繁體中文 (台灣) 華碩智慧輸入法 要切換輸入方式",
                 "系統匣輸入指示器 英文模式 滑鼠右鍵查看更多選項",
@@ -436,9 +436,20 @@ namespace ZhuyinAutoFix
                 "系統匣輸入指示器 繁體中文 (台灣) 華碩智慧輸入法 要切換輸入方式",
                 "系統匣輸入指示器 注音/英文混合模式 滑鼠右鍵查看更多選項",
                 out tAsus2, out tMix2, out tEng2, out tLbl2);
-            check("Tray indicator parser (ASUS English vs Mixed)",
-                tAsus1 && tEng1 && !tMix1 && tAsus2 && tMix2 && !tEng2,
-                string.Format("eng='{0}', mix='{1}'", tLbl1, tLbl2));
+            Win32Ime.ParseTrayIndicatorText(
+                "系統匣輸入指示器 繁體中文 (台灣) 華碩智慧輸入法 要切換輸入方式",
+                "系統匣輸入指示器 Bopomofo/English hybrid mode Right click for more options",
+                out tAsus3, out tMix3, out tEng3, out tLbl3);
+            Win32Ime.ParseTrayIndicatorText(
+                "系統匣輸入指示器 繁體中文 (台灣) 華碩智慧輸入法 要切換輸入方式",
+                "系統匣輸入指示器 English mode Right click for more options",
+                out tAsus4, out tMix4, out tEng4, out tLbl4);
+            check("Tray indicator parser (ASUS zh/en English vs Hybrid)",
+                tAsus1 && tEng1 && !tMix1 &&
+                tAsus2 && tMix2 && !tEng2 &&
+                tAsus3 && tMix3 && !tEng3 &&
+                tAsus4 && tEng4 && !tMix4,
+                string.Format("zhEng='{0}', zhMix='{1}', enHybrid='{2}', enEng='{3}'", tLbl1, tLbl2, tLbl3, tLbl4));
 
             sb.AppendLine(string.Format("=== SUMMARY: {0} passed, {1} failed ===", passed, failed));
 

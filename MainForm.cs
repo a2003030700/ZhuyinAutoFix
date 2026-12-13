@@ -49,6 +49,12 @@ namespace ZhuyinAutoFix
         private volatile bool _isUpdating = false;
         private UpdateInfo _pendingUpdate = null;
         private bool _startedMinimized = false;
+        private float _dpiScale = 1.0f;
+
+        private int S(int px)
+        {
+            return (int)Math.Round(px * _dpiScale);
+        }
 
         public MainForm(ZhuyinEngine engine, GlobalInputMonitor monitor, bool startedMinimized = false)
         {
@@ -169,12 +175,16 @@ namespace ZhuyinAutoFix
 
         private void InitializeUi()
         {
+            using (Graphics g = this.CreateGraphics())
+            {
+                _dpiScale = Math.Max(1.0f, g.DpiX / 96f);
+            }
+
             this.SuspendLayout();
-            this.AutoScaleDimensions = new SizeF(96F, 96F);
-            this.AutoScaleMode = AutoScaleMode.Dpi;
+            this.AutoScaleMode = AutoScaleMode.None;
             this.Text = "注音防亂碼小幫手 (ZhuyinAutoFix v" + AutoUpdater.CurrentVersion + ")";
-            this.Size = new Size(640, 756);
-            this.MinimumSize = new Size(600, 706);
+            this.ClientSize = new Size(S(680), S(748));
+            this.MinimumSize = new Size(S(680), S(760));
             this.StartPosition = FormStartPosition.CenterScreen;
             this.Font = new Font("Microsoft JhengHei UI", 9.5f);
             this.BackColor = Color.FromArgb(247, 249, 252);
@@ -183,10 +193,9 @@ namespace ZhuyinAutoFix
             var header = new Panel
             {
                 Dock = DockStyle.Top,
-                Width = this.ClientSize.Width,
-                Height = 92,
+                Height = S(100),
                 BackColor = Color.FromArgb(15, 23, 42),
-                Padding = new Padding(16, 10, 16, 10)
+                Padding = new Padding(S(16), S(10), S(16), S(10))
             };
 
             var lblTitle = new Label
@@ -195,13 +204,13 @@ namespace ZhuyinAutoFix
                 ForeColor = Color.White,
                 Font = new Font("Microsoft JhengHei UI", 13.5f, FontStyle.Bold),
                 AutoSize = true,
-                Location = new Point(16, 8)
+                Location = new Point(S(16), S(10))
             };
 
             _btnCheckUpdate = new Button
             {
                 Text = "檢查並一鍵更新",
-                Size = new Size(134, 32),
+                Size = new Size(S(140), S(32)),
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Color.FromArgb(14, 148, 136),
                 ForeColor = Color.White,
@@ -217,14 +226,14 @@ namespace ZhuyinAutoFix
                 Font = new Font("Microsoft JhengHei UI", 8.2f),
                 AutoSize = false,
                 TextAlign = ContentAlignment.MiddleRight,
-                Size = new Size(210, 20)
+                Size = new Size(S(210), S(20))
             };
 
             Action layoutHeaderRight = () =>
             {
-                int rightX = header.ClientSize.Width - 16;
-                _btnCheckUpdate.Location = new Point(Math.Max(260, rightX - _btnCheckUpdate.Width), 12);
-                _lblUpdateStatus.Location = new Point(Math.Max(240, rightX - _lblUpdateStatus.Width), 48);
+                int rightX = header.ClientSize.Width - S(16);
+                _btnCheckUpdate.Location = new Point(Math.Max(S(300), rightX - _btnCheckUpdate.Width), S(12));
+                _lblUpdateStatus.Location = new Point(Math.Max(S(260), rightX - _lblUpdateStatus.Width), S(48));
             };
             header.Resize += (s, e) => layoutHeaderRight();
 
@@ -234,7 +243,7 @@ namespace ZhuyinAutoFix
                 ForeColor = Color.FromArgb(94, 234, 212),
                 Font = new Font("Microsoft JhengHei UI", 9.5f, FontStyle.Bold),
                 AutoSize = true,
-                Location = new Point(18, 38)
+                Location = new Point(S(18), S(42))
             };
 
             _lblImeDiag = new Label
@@ -243,7 +252,7 @@ namespace ZhuyinAutoFix
                 ForeColor = Color.FromArgb(203, 213, 225),
                 Font = new Font("Microsoft JhengHei UI", 8.5f),
                 AutoSize = true,
-                Location = new Point(18, 63)
+                Location = new Point(S(18), S(69))
             };
 
             header.Controls.Add(lblTitle);
@@ -252,24 +261,27 @@ namespace ZhuyinAutoFix
             header.Controls.Add(_lblStatus);
             header.Controls.Add(_lblImeDiag);
             this.Controls.Add(header);
-            layoutHeaderRight();
 
             // Main Content Panel
             var content = new Panel
             {
                 Dock = DockStyle.Fill,
-                Padding = new Padding(14),
-                AutoScroll = true
+                Padding = new Padding(S(14)),
+                AutoScroll = true,
+                Size = new Size(this.ClientSize.Width, this.ClientSize.Height - header.Height)
             };
             this.Controls.Add(content);
             content.BringToFront();
+
+            int marginX = S(16);
+            int grpW = this.ClientSize.Width - marginX * 2;
 
             // 1. Settings Group
             var grpSettings = new GroupBox
             {
                 Text = "核心設定與快捷鍵",
-                Location = new Point(14, 10),
-                Size = new Size(592, 226),
+                Location = new Point(marginX, S(12)),
+                Size = new Size(grpW, S(244)),
                 BackColor = Color.White
             };
 
@@ -278,7 +290,7 @@ namespace ZhuyinAutoFix
                 Text = "啟用即時偵測（英數模式下打注音亂碼時，自動轉中文並切回目標輸入法）",
                 Checked = true,
                 AutoSize = true,
-                Location = new Point(14, 24)
+                Location = new Point(S(16), S(26))
             };
 
             _chkAutoSwitch = new CheckBox
@@ -286,7 +298,7 @@ namespace ZhuyinAutoFix
                 Text = "修正亂碼後自動切換回目標中文輸入法",
                 Checked = true,
                 AutoSize = true,
-                Location = new Point(14, 49)
+                Location = new Point(S(16), S(54))
             };
 
             _chkNotify = new CheckBox
@@ -294,7 +306,7 @@ namespace ZhuyinAutoFix
                 Text = "轉換時顯示右下角氣泡通知",
                 Checked = false,
                 AutoSize = true,
-                Location = new Point(310, 49)
+                Location = new Point(S(338), S(54))
             };
 
             _chkPreserveUnderline = new CheckBox
@@ -302,20 +314,20 @@ namespace ZhuyinAutoFix
                 Text = "保留輸入法底下虛線（交由華碩／微軟注音重組，可直接按方向鍵選同音字）",
                 Checked = true,
                 AutoSize = true,
-                Location = new Point(14, 74)
+                Location = new Point(S(16), S(82))
             };
 
             var lblTargetIme = new Label
             {
                 Text = "目標輸入法：",
                 AutoSize = true,
-                Location = new Point(14, 106)
+                Location = new Point(S(16), S(116))
             };
             _cmbTargetIme = new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
-                Location = new Point(100, 102),
-                Width = 476
+                Location = new Point(S(112), S(112)),
+                Width = grpW - S(128)
             };
             bool hasAsus = Win32Ime.IsAsusSmartInputInstalled();
             _cmbTargetIme.Items.AddRange(new object[] {
@@ -334,13 +346,13 @@ namespace ZhuyinAutoFix
             {
                 Text = "判定模式：",
                 AutoSize = true,
-                Location = new Point(14, 138)
+                Location = new Point(S(16), S(150))
             };
             _cmbMinSyl = new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
-                Location = new Point(88, 134),
-                Width = 200
+                Location = new Point(S(96), S(146)),
+                Width = S(224)
             };
             _cmbMinSyl.Items.AddRange(new object[] {
                 "單字立判：英符+數字即轉 (推薦)",
@@ -353,13 +365,13 @@ namespace ZhuyinAutoFix
             {
                 Text = "切換方式：",
                 AutoSize = true,
-                Location = new Point(300, 138)
+                Location = new Point(S(334), S(150))
             };
             _cmbFallback = new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
-                Location = new Point(374, 134),
-                Width = 202
+                Location = new Point(S(414), S(146)),
+                Width = grpW - S(430)
             };
             _cmbFallback.Items.AddRange(new object[] {
                 "自動偵測 (依系統設定，推薦)",
@@ -375,7 +387,7 @@ namespace ZhuyinAutoFix
                 Text = "Windows 開機自動啟動（常駐系統匣）",
                 Checked = IsStartupEnabled(),
                 AutoSize = true,
-                Location = new Point(14, 168)
+                Location = new Point(S(16), S(182))
             };
 
             var lblHotkeys = new Label
@@ -384,7 +396,7 @@ namespace ZhuyinAutoFix
                 ForeColor = Color.FromArgb(71, 85, 105),
                 Font = new Font("Microsoft JhengHei UI", 8.5f),
                 AutoSize = true,
-                Location = new Point(14, 196)
+                Location = new Point(S(16), S(212))
             };
 
             grpSettings.Controls.AddRange(new Control[] {
@@ -400,8 +412,8 @@ namespace ZhuyinAutoFix
             {
                 Text = string.Format("亂碼即時轉換預覽（內建詞庫：{0} 個注音音節 + {1:N0} 筆繁中詞彙）",
                     _engine.SingleCount, _engine.PhraseCount),
-                Location = new Point(14, 244),
-                Size = new Size(592, 122),
+                Location = new Point(marginX, S(266)),
+                Size = new Size(grpW, S(128)),
                 BackColor = Color.White
             };
 
@@ -409,13 +421,13 @@ namespace ZhuyinAutoFix
             {
                 Text = "輸入亂碼：",
                 AutoSize = true,
-                Location = new Point(14, 28)
+                Location = new Point(S(16), S(30))
             };
             _txtDemoInput = new TextBox
             {
                 Text = "u 2842jo4u/ jp6xj04a83",
-                Location = new Point(92, 24),
-                Width = 480,
+                Location = new Point(S(98), S(26)),
+                Width = grpW - S(114),
                 Font = new Font("Consolas", 10.5f)
             };
 
@@ -424,7 +436,7 @@ namespace ZhuyinAutoFix
                 Text = "注音符號：",
                 ForeColor = Color.FromArgb(51, 65, 85),
                 AutoSize = true,
-                Location = new Point(14, 60)
+                Location = new Point(S(16), S(64))
             };
 
             _lblDemoChinese = new Label
@@ -433,7 +445,7 @@ namespace ZhuyinAutoFix
                 ForeColor = Color.FromArgb(13, 148, 136),
                 Font = new Font("Microsoft JhengHei UI", 11.5f, FontStyle.Bold),
                 AutoSize = true,
-                Location = new Point(14, 88)
+                Location = new Point(S(16), S(92))
             };
 
             grpDemo.Controls.AddRange(new Control[] { lblIn, _txtDemoInput, _lblDemoZhuyin, _lblDemoChinese });
@@ -443,24 +455,26 @@ namespace ZhuyinAutoFix
             var grpLive = new GroupBox
             {
                 Text = "實戰打字測試框（切到英數或誤按 Shift 後，試打 u.3、tj0 、h94、su3 看看自動切回！）",
-                Location = new Point(14, 374),
-                Size = new Size(592, 92),
+                Location = new Point(marginX, S(404)),
+                Size = new Size(grpW, S(96)),
                 BackColor = Color.White
             };
 
+            int btnTestW = S(122);
+            int btnGap = S(10);
             _txtLiveTest = new TextBox
             {
                 Multiline = true,
-                Location = new Point(14, 24),
-                Size = new Size(444, 58),
+                Location = new Point(S(16), S(26)),
+                Size = new Size(grpW - S(32) - btnTestW - btnGap, S(58)),
                 Font = new Font("Microsoft JhengHei UI", 11f)
             };
 
             _btnTestSwitch = new Button
             {
                 Text = GetTestSwitchButtonText(_monitor.TargetIme),
-                Location = new Point(466, 24),
-                Size = new Size(112, 58),
+                Location = new Point(grpW - S(16) - btnTestW, S(26)),
+                Size = new Size(btnTestW, S(58)),
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Color.FromArgb(14, 148, 136),
                 ForeColor = Color.White,
@@ -492,22 +506,47 @@ namespace ZhuyinAutoFix
             var grpLog = new GroupBox
             {
                 Text = "最近轉換紀錄",
-                Location = new Point(14, 474),
-                Size = new Size(592, 134),
+                Location = new Point(marginX, S(510)),
+                Size = new Size(grpW, S(124)),
                 BackColor = Color.White
             };
 
             _lstLog = new ListBox
             {
-                Location = new Point(14, 24),
-                Size = new Size(564, 98),
+                Location = new Point(S(16), S(26)),
+                Size = new Size(grpW - S(32), S(86)),
                 BorderStyle = BorderStyle.FixedSingle,
                 Font = new Font("Microsoft JhengHei UI", 9f)
             };
             grpLog.Controls.Add(_lstLog);
             content.Controls.Add(grpLog);
+
+            Action layoutContent = () =>
+            {
+                int cw = Math.Max(S(640), content.ClientSize.Width);
+                int w = cw - marginX * 2;
+                grpSettings.Width = w;
+                _cmbTargetIme.Width = Math.Max(S(200), w - S(128));
+                _cmbFallback.Width = Math.Max(S(140), w - S(430));
+
+                grpDemo.Width = w;
+                _txtDemoInput.Width = Math.Max(S(200), w - S(114));
+
+                grpLive.Width = w;
+                _btnTestSwitch.Location = new Point(w - S(16) - btnTestW, S(26));
+                _txtLiveTest.Width = Math.Max(S(200), w - S(32) - btnTestW - btnGap);
+
+                grpLog.Width = w;
+                int availLogH = Math.Max(S(110), content.ClientSize.Height - grpLog.Top - S(14));
+                grpLog.Height = availLogH;
+                _lstLog.Size = new Size(w - S(32), Math.Max(S(70), availLogH - S(38)));
+            };
+            content.Resize += (s, e) => layoutContent();
+
             this.ResumeLayout(false);
             this.PerformLayout();
+            layoutHeaderRight();
+            layoutContent();
         }
 
         private void InitializeTray()
@@ -1125,11 +1164,7 @@ namespace ZhuyinAutoFix
         {
             if (e.Mode == PowerModes.Resume)
             {
-                InvokeOnUi(() => _monitor.RefreshAfterWake());
-                ThreadPool.QueueUserWorkItem(_ =>
-                {
-                    try { Win32Ime.GetForegroundImeState(); } catch { }
-                });
+                BeginInvokeOnUi(() => _monitor.RefreshAfterWake());
             }
         }
 
@@ -1137,12 +1172,14 @@ namespace ZhuyinAutoFix
         {
             if (e.Reason == SessionSwitchReason.SessionUnlock || e.Reason == SessionSwitchReason.ConsoleConnect)
             {
-                InvokeOnUi(() => _monitor.RefreshAfterWake());
-                ThreadPool.QueueUserWorkItem(_ =>
-                {
-                    try { Win32Ime.GetForegroundImeState(); } catch { }
-                });
+                BeginInvokeOnUi(() => _monitor.RefreshAfterWake());
             }
+        }
+
+        private void BeginInvokeOnUi(Action action)
+        {
+            if (this.IsDisposed || !this.IsHandleCreated) return;
+            try { this.BeginInvoke(action); } catch { }
         }
 
         protected override void Dispose(bool disposing)
