@@ -158,6 +158,9 @@ namespace ZhuyinAutoFix
                 Tuple.Create("204g4", "但是"),
                 Tuple.Create("u3ru/ ", "已經"),
                 Tuple.Create("g4tj; ", "視窗"),
+                Tuple.Create("(su3cl3", "你好"),
+                Tuple.Create("!u.3", "有"),
+                Tuple.Create("\"ji3", "我"),
             };
 
             foreach (var tc in instantTriggerTests)
@@ -326,6 +329,7 @@ namespace ZhuyinAutoFix
                 "this is a test message ",
                 "python function return value ",
                 "https://github.com/user/repo ",
+                "https://a.com?su3cl3 ",
                 "https://youtu.be/g4u4m3 ",
                 "youtu.be/g4u4m3 ",
                 "bit.ly/su3cl3 ",
@@ -426,8 +430,8 @@ namespace ZhuyinAutoFix
             check("TargetImePreference formatting", !string.IsNullOrEmpty(asusLabel) && msLabel == "微軟注音",
                 string.Format("hasAsus={0}, asusLabel='{1}', msLabel='{2}'", hasAsus, asusLabel, msLabel));
 
-            bool tAsus1, tMix1, tEng1, tAsus2, tMix2, tEng2, tAsus3, tMix3, tEng3, tAsus4, tMix4, tEng4;
-            string tLbl1, tLbl2, tLbl3, tLbl4;
+            bool tAsus1, tMix1, tEng1, tAsus2, tMix2, tEng2, tAsus3, tMix3, tEng3, tAsus4, tMix4, tEng4, tAsus5, tMix5, tEng5;
+            string tLbl1, tLbl2, tLbl3, tLbl4, tLbl5;
             Win32Ime.ParseTrayIndicatorText(
                 "系統匣輸入指示器 繁體中文 (台灣) 華碩智慧輸入法 要切換輸入方式",
                 "系統匣輸入指示器 英文模式 滑鼠右鍵查看更多選項",
@@ -444,12 +448,17 @@ namespace ZhuyinAutoFix
                 "系統匣輸入指示器 繁體中文 (台灣) 華碩智慧輸入法 要切換輸入方式",
                 "系統匣輸入指示器 English mode Right click for more options",
                 out tAsus4, out tMix4, out tEng4, out tLbl4);
-            check("Tray indicator parser (ASUS zh/en English vs Hybrid)",
+            Win32Ime.ParseTrayIndicatorText(
+                "系統匣輸入指示器 繁體中文 (台灣) 微軟注音 要切換輸入方式",
+                "系統匣輸入指示器 英文模式 滑鼠右鍵查看更多選項",
+                out tAsus5, out tMix5, out tEng5, out tLbl5);
+            check("Tray indicator parser (ASUS & MS Bopomofo English vs Hybrid)",
                 tAsus1 && tEng1 && !tMix1 &&
                 tAsus2 && tMix2 && !tEng2 &&
                 tAsus3 && tMix3 && !tEng3 &&
-                tAsus4 && tEng4 && !tMix4,
-                string.Format("zhEng='{0}', zhMix='{1}', enHybrid='{2}', enEng='{3}'", tLbl1, tLbl2, tLbl3, tLbl4));
+                tAsus4 && tEng4 && !tMix4 &&
+                !tAsus5 && tEng5 && !tMix5 && tLbl5 == "微軟注音(英)",
+                string.Format("zhEng='{0}', zhMix='{1}', enHybrid='{2}', enEng='{3}', msEng='{4}'", tLbl1, tLbl2, tLbl3, tLbl4, tLbl5));
 
             sb.AppendLine(string.Format("=== SUMMARY: {0} passed, {1} failed ===", passed, failed));
 

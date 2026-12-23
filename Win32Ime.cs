@@ -42,6 +42,7 @@ namespace ZhuyinAutoFix
         private const int IMC_SETOPENSTATUS = 0x0006;
 
         private const int IME_CMODE_NATIVE = 0x0001;
+        private const int IME_CMODE_FULLSHAPE = 0x0008;
         private const uint SMTO_ABORTIFHUNG = 0x0002;
         private const uint EM_GETPASSWORDCHAR = 0x00D2;
         private const int QUNS_BUSY = 2;
@@ -78,10 +79,22 @@ namespace ZhuyinAutoFix
         private static volatile bool _trayIsAsusActive = false;
         private static volatile bool _trayIsAsusMixed = false;
         private static volatile bool _trayIsAsusEnglish = false;
+        private static volatile bool _trayIsMsBopomofoActive = false;
+        private static volatile bool _trayIsMsBopomofoChinese = false;
+        private static volatile bool _trayIsMsBopomofoEnglish = false;
         private static volatile string _trayModeLabel = "";
         private static volatile int _trayLastUpdateTick = 0;
         private static readonly AutoResetEvent _trayWakeEvent = new AutoResetEvent(false);
         private static volatile bool _trayForceRescanNext = false;
+        private static int _trayTransitionSeq = 0;
+        private static volatile int _trayCompletedSeq = 0;
+        private static volatile int _trayTransitionStartTick = 0;
+
+        // Lock-free async IMM cache so WH_KEYBOARD_LL NEVER calls SendMessageTimeout synchronously!
+        private static volatile int _cachedImmState = (int)ImeState.Unknown;
+        private static volatile int _cachedImmTick = 0;
+        private static IntPtr _cachedImmFocusHwnd = IntPtr.Zero;
+        private static int _immProbeInFlight = 0;
 
         private const uint TF_PROFILETYPE_INPUTPROCESSOR = 1;
         private const uint TF_IPPMF_FORSESSION = 0x20000000;
@@ -373,6 +386,21 @@ namespace ZhuyinAutoFix
             t.Start();
         }
 
+        public static void MarkTrayTransitionPending()
+        {
+            Interlocked.Increment(ref _trayTransitionSeq);
+            _trayTransitionStartTick = Environment.TickCount;
+            RequestTrayRefreshAsync(0, true, 90);
+            RequestTrayRefreshAsync(200, true, 340);
+        }
+
+        public static bool IsTrayTransitionPending()
+        {
+            int target = Thread.VolatileRead(ref _trayTransitionSeq);
+            if (_trayCompletedSeq >= target) return false;
+            return unchecked(Environment.TickCount - _trayTransitionStartTick) < 600;
+        }
+
         public static void RequestTrayRefreshAsync(int delayMs = 15, bool forceRescan = false, int followUpDelayMs = 0)
         {
             if (!_trayWatcherStarted)
@@ -484,6 +512,7 @@ namespace ZhuyinAutoFix
 
         public static bool RefreshTrayImeStateNow(bool forceRescan)
         {
+            int seqAtStart = Thread.VolatileRead(ref _trayTransitionSeq);
             lock (_trayLock)
             {
                 try
@@ -543,10 +572,18 @@ namespace ZhuyinAutoFix
                         bool isAsus, isMixed, isEnglish;
                         string shortLabel;
                         ParseTrayIndicatorText(langName, modeName, out isAsus, out isMixed, out isEnglish, out shortLabel);
+                        bool isMsBopomofo = !isAsus && (
+                            (langName != null && (langName.Contains("微軟注音") || langName.IndexOf("Bopomofo", StringComparison.OrdinalIgnoreCase) >= 0)) ||
+                            (shortLabel != null && shortLabel.StartsWith("微軟注音", StringComparison.Ordinal)));
 
-                        // Guard: if ASUS is active but mode button temporarily vanished during focus transition,
+                        // Guard: if ASUS or MS Bopomofo is active but mode button temporarily vanished during focus transition,
                         // do NOT clobber our last known English/Mixed mode with false/false!
                         if (isAsus && string.IsNullOrEmpty(modeName) && _trayHasData && _trayIsAsusActive)
+                        {
+                            _trayLastUpdateTick = Environment.TickCount;
+                            return true;
+                        }
+                        if (isMsBopomofo && string.IsNullOrEmpty(modeName) && _trayHasData && _trayIsMsBopomofoActive)
                         {
                             _trayLastUpdateTick = Environment.TickCount;
                             return true;
@@ -555,9 +592,14 @@ namespace ZhuyinAutoFix
                         _trayIsAsusActive = isAsus;
                         _trayIsAsusMixed = isAsus && isMixed;
                         _trayIsAsusEnglish = isAsus && isEnglish;
+                        _trayIsMsBopomofoActive = isMsBopomofo;
+                        _trayIsMsBopomofoChinese = isMsBopomofo && isMixed;
+                        _trayIsMsBopomofoEnglish = isMsBopomofo && isEnglish;
                         _trayModeLabel = shortLabel;
                         _trayHasData = true;
                         _trayLastUpdateTick = Environment.TickCount;
+                        if (seqAtStart > _trayCompletedSeq)
+                            _trayCompletedSeq = seqAtStart;
                         return true;
                     }
                 }
@@ -699,10 +741,30 @@ namespace ZhuyinAutoFix
             {
                 IntPtr convMode = IntPtr.Zero;
                 SendMessageTimeout(imeWnd, WM_IME_CONTROL, (IntPtr)IMC_GETCONVERSIONMODE, IntPtr.Zero, SMTO_ABORTIFHUNG, 65, out convMode);
-                long newConv = convMode.ToInt64() | IME_CMODE_NATIVE;
+                long newConv = (convMode.ToInt64() | IME_CMODE_NATIVE) & ~IME_CMODE_FULLSHAPE;
                 SendMessageTimeout(imeWnd, WM_IME_CONTROL, (IntPtr)IMC_SETCONVERSIONMODE, (IntPtr)newConv, SMTO_ABORTIFHUNG, 65, out tmp);
             }
             return rOpen != IntPtr.Zero;
+        }
+
+        public static void EnsureHalfShape(IntPtr fg, IntPtr focus)
+        {
+            try
+            {
+                IntPtr imeWnd = ImmGetDefaultIMEWnd(focus);
+                if (imeWnd == IntPtr.Zero) imeWnd = ImmGetDefaultIMEWnd(fg);
+                if (imeWnd == IntPtr.Zero) return;
+
+                IntPtr convMode = IntPtr.Zero;
+                IntPtr r = SendMessageTimeout(imeWnd, WM_IME_CONTROL, (IntPtr)IMC_GETCONVERSIONMODE, IntPtr.Zero, SMTO_ABORTIFHUNG, 50, out convMode);
+                if (r != IntPtr.Zero && (convMode.ToInt64() & IME_CMODE_FULLSHAPE) != 0)
+                {
+                    IntPtr tmp;
+                    long newConv = convMode.ToInt64() & ~IME_CMODE_FULLSHAPE;
+                    SendMessageTimeout(imeWnd, WM_IME_CONTROL, (IntPtr)IMC_SETCONVERSIONMODE, (IntPtr)newConv, SMTO_ABORTIFHUNG, 50, out tmp);
+                }
+            }
+            catch { }
         }
 
         public static string FormatTargetPreference(TargetImePreference target)
@@ -745,7 +807,74 @@ namespace ZhuyinAutoFix
 
         public static bool IsAsusSmartInputActive()
         {
-            return _trayHasData && _trayIsAsusActive && unchecked(Environment.TickCount - _trayLastUpdateTick) < 10000;
+            return _trayHasData && _trayIsAsusActive && unchecked(Environment.TickCount - _trayLastUpdateTick) < 30000;
+        }
+
+        public static void RequestImmStateRefreshAsync(IntPtr fg, IntPtr focus)
+        {
+            if (fg == IntPtr.Zero) return;
+            if (Interlocked.CompareExchange(ref _immProbeInFlight, 1, 0) != 0) return;
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    bool open, ok;
+                    long conv;
+                    if (QueryImeOpenAndConv(fg, focus, out open, out conv, out ok) && ok)
+                    {
+                        bool isNative = (conv & IME_CMODE_NATIVE) != 0;
+                        ImeState st = (!open || !isNative) ? ImeState.EnglishMode : ImeState.ChineseMode;
+                        _cachedImmState = (int)st;
+                        _cachedImmFocusHwnd = focus;
+                        _cachedImmTick = Environment.TickCount;
+                    }
+                }
+                catch { }
+                finally
+                {
+                    Interlocked.Exchange(ref _immProbeInFlight, 0);
+                }
+            });
+        }
+
+        /// <summary>
+        /// Zero-blocking IME state query strictly for WH_KEYBOARD_LL: NEVER calls SendMessageTimeout!
+        /// Reads HKL + cached System Tray UIA indicator (ASUS & MS Bopomofo) + async IMM cache.
+        /// </summary>
+        public static ImeState GetForegroundImeStateFast()
+        {
+            IntPtr fg, focus, hkl;
+            uint tid;
+            if (!GetTargetWindowInfo(out fg, out focus, out tid, out hkl))
+                return ImeState.Unknown;
+
+            int langId = (int)(hkl.ToInt64() & 0xFFFF);
+            if (langId != 0x0404)
+                return ImeState.EnglishMode;
+
+            if (_trayHasData && unchecked(Environment.TickCount - _trayLastUpdateTick) < 30000)
+            {
+                if (_trayIsAsusActive)
+                {
+                    if (_trayIsAsusEnglish) return ImeState.EnglishMode;
+                    if (_trayIsAsusMixed) return ImeState.ChineseMode;
+                }
+                else if (_trayIsMsBopomofoActive)
+                {
+                    if (_trayIsMsBopomofoEnglish) return ImeState.EnglishMode;
+                    if (_trayIsMsBopomofoChinese) return ImeState.ChineseMode;
+                }
+            }
+
+            // Fallback to lock-free async IMM cache and refresh in background (never block WH_KEYBOARD_LL!)
+            int age = unchecked(Environment.TickCount - _cachedImmTick);
+            if (_cachedImmFocusHwnd != focus || age > 400)
+                RequestImmStateRefreshAsync(fg, focus);
+
+            if (_cachedImmFocusHwnd == focus && age < 10000)
+                return (ImeState)_cachedImmState;
+
+            return ImeState.Unknown;
         }
 
         public static ImeState GetForegroundImeState()
@@ -759,17 +888,22 @@ namespace ZhuyinAutoFix
             if (langId != 0x0404)
                 return ImeState.EnglishMode;
 
-            // CRITICAL: For ASUS Smart Input, Windows IMM Open/Conv is unreliable in BOTH directions:
-            //  - In Chrome/Electron, Shift-English mode still reports Open=1, Conv=0x1.
-            //  - In Win11 Notepad/UWP, Bopomofo/English hybrid mode still reports Open=0, Conv=0x1, or !ok.
-            // Therefore, when our cached 0ms Windows Tray Input Indicator positively identifies ASUS mode,
+            // CRITICAL: For ASUS Smart Input and modern Win11 MS Bopomofo (Chrome/Electron/Notepad),
+            // Windows IMM Open/Conv is unreliable in BOTH directions.
+            // When our cached 0ms Windows Tray Input Indicator positively identifies mode,
             // ALWAYS trust the real tray indicator BEFORE falling back to IMM Open/Conv!
-            if (_trayHasData && _trayIsAsusActive && unchecked(Environment.TickCount - _trayLastUpdateTick) < 10000)
+            if (_trayHasData && unchecked(Environment.TickCount - _trayLastUpdateTick) < 30000)
             {
-                if (_trayIsAsusEnglish)
-                    return ImeState.EnglishMode;
-                if (_trayIsAsusMixed)
-                    return ImeState.ChineseMode;
+                if (_trayIsAsusActive)
+                {
+                    if (_trayIsAsusEnglish) return ImeState.EnglishMode;
+                    if (_trayIsAsusMixed) return ImeState.ChineseMode;
+                }
+                else if (_trayIsMsBopomofoActive)
+                {
+                    if (_trayIsMsBopomofoEnglish) return ImeState.EnglishMode;
+                    if (_trayIsMsBopomofoChinese) return ImeState.ChineseMode;
+                }
             }
 
             bool open, ok;
@@ -778,10 +912,11 @@ namespace ZhuyinAutoFix
                 return ImeState.Unknown;
 
             bool isNative = (conv & IME_CMODE_NATIVE) != 0;
-            if (!open || !isNative)
-                return ImeState.EnglishMode;
-
-            return ImeState.ChineseMode;
+            ImeState st = (!open || !isNative) ? ImeState.EnglishMode : ImeState.ChineseMode;
+            _cachedImmState = (int)st;
+            _cachedImmFocusHwnd = focus;
+            _cachedImmTick = Environment.TickCount;
+            return st;
         }
 
         private static string FormatMethodName(string method)
@@ -977,6 +1112,7 @@ namespace ZhuyinAutoFix
             {
                 if (_trayIsAsusMixed)
                 {
+                    EnsureHalfShape(fg, focus);
                     methodUsed = "華碩中英混合";
                     return true;
                 }
@@ -1025,8 +1161,9 @@ namespace ZhuyinAutoFix
                     if (act == "LSHIFT_SCAN")
                     {
                         SendScanCodeTapHuman(0x2A);
-                        if (WaitForAsusMixedTray(220))
+                        if (WaitForAsusMixedTray(360))
                         {
+                            EnsureHalfShape(fg, focus);
                             methodUsed = "華碩中英混合(左Shift)";
                             return true;
                         }
@@ -1034,8 +1171,9 @@ namespace ZhuyinAutoFix
                     else if (act == "RSHIFT_SCAN")
                     {
                         SendScanCodeTapHuman(0x36);
-                        if (WaitForAsusMixedTray(220))
+                        if (WaitForAsusMixedTray(360))
                         {
+                            EnsureHalfShape(fg, focus);
                             methodUsed = "華碩中英混合(右Shift)";
                             return true;
                         }
@@ -1044,7 +1182,7 @@ namespace ZhuyinAutoFix
                     {
                         GetTargetWindowInfo(out fg, out focus, out tid, out hkl);
                         TrySetImeOpenAndNative(fg, focus, true);
-                        if (WaitForAsusMixedTray(160))
+                        if (WaitForAsusMixedTray(220))
                         {
                             methodUsed = "華碩中英混合(API)";
                             return true;
@@ -1053,8 +1191,9 @@ namespace ZhuyinAutoFix
                     else if (act == "CTRL_SPACE")
                     {
                         SendKeyChordHuman(VK_LCONTROL, VK_SPACE);
-                        if (WaitForAsusMixedTray(240))
+                        if (WaitForAsusMixedTray(320))
                         {
+                            EnsureHalfShape(fg, focus);
                             methodUsed = "華碩中英混合(Ctrl+Space)";
                             return true;
                         }
@@ -1169,7 +1308,7 @@ namespace ZhuyinAutoFix
             IntPtr convMode = IntPtr.Zero;
             IntPtr tmp;
             SendMessageTimeout(imeWnd, WM_IME_CONTROL, (IntPtr)IMC_GETCONVERSIONMODE, IntPtr.Zero, SMTO_ABORTIFHUNG, 50, out convMode);
-            long newConv = convMode.ToInt64() | IME_CMODE_NATIVE;
+            long newConv = (convMode.ToInt64() | IME_CMODE_NATIVE) & ~IME_CMODE_FULLSHAPE;
             SendMessageTimeout(imeWnd, WM_IME_CONTROL, (IntPtr)IMC_SETOPENSTATUS, (IntPtr)1, SMTO_ABORTIFHUNG, 50, out tmp);
             SendMessageTimeout(imeWnd, WM_IME_CONTROL, (IntPtr)IMC_SETCONVERSIONMODE, (IntPtr)newConv, SMTO_ABORTIFHUNG, 50, out tmp);
             Thread.Sleep(40);
@@ -1405,11 +1544,15 @@ namespace ZhuyinAutoFix
         public static void ReplayDaqianChars(string rawChars)
         {
             if (string.IsNullOrEmpty(rawChars)) return;
+            ReleaseModifiers();
             for (int i = 0; i < rawChars.Length; i++)
             {
                 ushort vk;
                 if (TryMapDaqianCharToVk(rawChars[i], out vk))
                 {
+                    // Guard against accidental Shift+Space fullwidth toggle if user pressed Shift right before Space
+                    if (vk == VK_SPACE && (IsKeyDown(VK_LSHIFT) || IsKeyDown(VK_RSHIFT)))
+                        ReleaseModifiers();
                     ushort scan = (ushort)MapVirtualKey(vk, 0);
                     SendInput(1, new INPUT[] { CreateVkInput(vk, scan, false, UIntPtr.Zero) }, Marshal.SizeOf(typeof(INPUT)));
                     Thread.Sleep(6);

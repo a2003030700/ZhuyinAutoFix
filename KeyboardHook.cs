@@ -67,16 +67,21 @@ namespace ZhuyinAutoFix
         // Anti-false-positive keyboard context state
         private bool _isShiftHeld = false;
         private bool _shiftPressedAlone = false;
-        private bool _inAddressBarMode = false;
         private DateTime _lastKeyTimeUtc = DateTime.MinValue;
         private ushort _lastRepeatVk = 0;
         private int _repeatCount = 0;
         private DateTime _lastRepeatTimeUtc = DateTime.MinValue;
 
-        // Cached environment checks to keep WH_KEYBOARD_LL ultra-fast (especially right after wake from sleep)
-        private bool _cachedIsPasswordField = false;
-        private bool _cachedIsFullscreenD3D = false;
+        // Buffer keystrokes typed during the first ~100-400ms after opening/switching to a new window
+        // (e.g., Chrome Omnibox / Antigravity launch) while Windows 11 tray UIA updates to the new window's IME state
+        private readonly List<Tuple<char, bool>> _pendingTransitionChars = new List<Tuple<char, bool>>(16);
+        private DateTime _transitionStartUtc = DateTime.MinValue;
+
+        // Cached environment checks to keep WH_KEYBOARD_LL ultra-fast (updated asynchronously, NEVER SendMessageTimeout in hook!)
+        private volatile bool _cachedIsPasswordField = false;
+        private volatile bool _cachedIsFullscreenD3D = false;
         private DateTime _lastFullscreenCheckUtc = DateTime.MinValue;
+        private int _envProbeInFlight = 0;
 
         // Last auto-replacement state for Undo (Ctrl+Alt+U)
         private string _lastRawText = null;
@@ -143,7 +148,6 @@ namespace ZhuyinAutoFix
         {
             _isShiftHeld = false;
             _shiftPressedAlone = false;
-            _inAddressBarMode = false;
             _isReplacing = false;
             _swallowedTriggerVk = 0;
             _lastForegroundHwnd = IntPtr.Zero;
@@ -154,6 +158,8 @@ namespace ZhuyinAutoFix
             _cachedIsPasswordField = false;
             _cachedIsFullscreenD3D = false;
             _lastFullscreenCheckUtc = DateTime.MinValue;
+            _pendingTransitionChars.Clear();
+            _transitionStartUtc = DateTime.MinValue;
             Win32Ime.ClearTsfCache();
             _engine.ClearSuppression();
             _engine.Reset();
@@ -174,7 +180,7 @@ namespace ZhuyinAutoFix
                 int msg = wParam.ToInt32();
                 if (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN)
                 {
-                    _inAddressBarMode = false;
+                    _pendingTransitionChars.Clear();
                     _engine.Reset();
                     Win32Ime.RequestTrayRefreshAsync(25, false, 100);
                 }
@@ -205,7 +211,7 @@ namespace ZhuyinAutoFix
             }
 
             // If we are currently mid-replacement, queue fast user keydowns and swallow their keyups
-            // so zero stray key events interfere with TSF Shift switching!
+            // Also swallow new Shift keydowns during replay so user Shift + replayed Space NEVER triggers Shift+Space fullwidth mode!
             if (_isReplacing)
             {
                 if (!IsModifierKey(vk))
@@ -220,6 +226,10 @@ namespace ZhuyinAutoFix
                     }
                     return (IntPtr)1;
                 }
+                if (msg == WM_KEYDOWN && (vk == Win32Ime.VK_LSHIFT || vk == Win32Ime.VK_RSHIFT || vk == Win32Ime.VK_SHIFT))
+                {
+                    return (IntPtr)1;
+                }
                 return CallNextHookEx(_kbHook, nCode, wParam, lParam);
             }
 
@@ -231,7 +241,8 @@ namespace ZhuyinAutoFix
                 if (_shiftPressedAlone)
                 {
                     _engine.Reset();
-                    Win32Ime.RequestTrayRefreshAsync(10, false, 65);
+                    Win32Ime.RequestTrayRefreshAsync(15, false, 80);
+                    Win32Ime.RequestTrayRefreshAsync(170, false, 300);
                 }
                 _isShiftHeld = false;
                 _shiftPressedAlone = false;
@@ -286,12 +297,14 @@ namespace ZhuyinAutoFix
             if (IsModifierKey(vk))
                 return CallNextHookEx(_kbHook, nCode, wParam, lParam);
 
-            // Browser address bar shortcuts (Ctrl+L, Alt+D, F6) -> guard URL typing until Enter/Esc/Tab/focus change
+            // Browser address bar shortcuts (Ctrl+L, Alt+D, F6): reset buffer cleanly,
+            // but DO NOT block the entire address bar — users type Chinese search keywords in Chrome Omnibox too!
+            // Actual URLs/domains/paths are already guarded by ZhuyinEngine.LooksLikeUrlOrPathOrCode.
             if ((ctrlDown && !altDown && !winDown && vk == 0x4C) ||   // Ctrl+L
                 (altDown && !ctrlDown && !winDown && vk == 0x44) ||   // Alt+D
                 (!ctrlDown && !altDown && !winDown && vk == 0x75))    // F6
             {
-                _inAddressBarMode = true;
+                _pendingTransitionChars.Clear();
                 _engine.Reset();
                 return CallNextHookEx(_kbHook, nCode, wParam, lParam);
             }
@@ -300,6 +313,7 @@ namespace ZhuyinAutoFix
             if ((ctrlDown && !altDown && !winDown && vk == 0x56) ||   // Ctrl+V
                 (shiftDown && !ctrlDown && !altDown && vk == 0x2D))   // Shift+Insert
             {
+                _pendingTransitionChars.Clear();
                 _engine.SuppressForSeconds(0.35);
                 return CallNextHookEx(_kbHook, nCode, wParam, lParam);
             }
@@ -307,56 +321,85 @@ namespace ZhuyinAutoFix
             // Any Ctrl/Alt/Win shortcut resets typing buffer (and may switch IME via Win+Space / Ctrl+Space)
             if (ctrlDown || altDown || winDown)
             {
+                _pendingTransitionChars.Clear();
                 _engine.Reset();
                 if (vk == Win32Ime.VK_SPACE || vk == Win32Ime.VK_LSHIFT || vk == Win32Ime.VK_RSHIFT)
-                    Win32Ime.RequestTrayRefreshAsync(15, true, 95);
+                {
+                    Win32Ime.MarkTrayTransitionPending();
+                }
                 return CallNextHookEx(_kbHook, nCode, wParam, lParam);
             }
 
-            // Reset if foreground window or focused control changed
+            // ZERO-INTERFERENCE FAST PATH for Shift-held typing (e.g., holding Shift to type English in ASUS/MS IME):
+            // Never call SendMessageTimeout, GetForegroundImeState, or any cross-thread Win32 query while Shift is held!
+            // Pure in-memory buffer update keeps Shift-held typing 100% identical to Disabled state.
+            if (shiftDown)
+            {
+                _pendingTransitionChars.Clear();
+                if (IsResetKey(vk))
+                {
+                    _engine.Reset();
+                }
+                else if (vk == Win32Ime.VK_BACK)
+                {
+                    _engine.OnBackspace();
+                }
+                else
+                {
+                    char shifted = TryMapShiftedChar(vk);
+                    _engine.FeedChar(shifted);
+                }
+                return CallNextHookEx(_kbHook, nCode, wParam, lParam);
+            }
+
+            // Reset if foreground window or focused control changed (NEVER call SendMessageTimeout inside WH_KEYBOARD_LL!)
             IntPtr fg = Win32Ime.GetForegroundWindow();
             IntPtr focus = Win32Ime.GetFocusedControlHandle();
-            bool focusChanged = (fg != _lastForegroundHwnd || focus != _lastFocusHwnd);
+            bool windowChanged = (fg != _lastForegroundHwnd);
+            bool focusChanged = (windowChanged || focus != _lastFocusHwnd);
             if (focusChanged)
             {
                 _lastForegroundHwnd = fg;
                 _lastFocusHwnd = focus;
-                _inAddressBarMode = false;
-                _cachedIsPasswordField = Win32Ime.IsFocusedPasswordField();
+                _cachedIsPasswordField = false;
                 _lastFullscreenCheckUtc = DateTime.MinValue;
+                _pendingTransitionChars.Clear();
                 _engine.Reset();
-                Win32Ime.RequestTrayRefreshAsync(15, false, 85);
+                if (windowChanged)
+                {
+                    _transitionStartUtc = DateTime.UtcNow;
+                    Win32Ime.MarkTrayTransitionPending();
+                }
+                else
+                {
+                    Win32Ime.RequestTrayRefreshAsync(15, false, 95);
+                }
+                Win32Ime.RequestImmStateRefreshAsync(fg, focus);
+                RefreshEnvCacheAsync(true);
             }
 
             // Skip auto-replacement inside excluded preview textbox
             if (ExcludedControlHandle != IntPtr.Zero && focus == ExcludedControlHandle)
             {
+                _pendingTransitionChars.Clear();
                 _engine.Reset();
                 return CallNextHookEx(_kbHook, nCode, wParam, lParam);
             }
 
-            // Reset on navigation / commit keys (also exits address-bar guard)
+            // Reset on navigation / commit keys
             if (IsResetKey(vk))
             {
-                if (vk == 0x0D || vk == 0x1B || vk == 0x09) // Enter / Esc / Tab
-                    _inAddressBarMode = false;
+                _pendingTransitionChars.Clear();
                 _engine.Reset();
                 return CallNextHookEx(_kbHook, nCode, wParam, lParam);
             }
 
-            // Skip while typing in browser address bar
-            if (_inAddressBarMode)
-            {
-                _engine.Reset();
-                return CallNextHookEx(_kbHook, nCode, wParam, lParam);
-            }
-
-            // Cached fullscreen D3D game check (refresh at most once per 1s or on focus change) & cached password field check
+            // Cached fullscreen D3D game check (refreshed asynchronously every 1s) & cached password field check
             DateTime nowUtc = DateTime.UtcNow;
             if ((nowUtc - _lastFullscreenCheckUtc).TotalMilliseconds > 1000)
             {
-                _cachedIsFullscreenD3D = Win32Ime.IsFullscreenAppActive();
                 _lastFullscreenCheckUtc = nowUtc;
+                RefreshEnvCacheAsync(false);
             }
             if (_cachedIsFullscreenD3D || _cachedIsPasswordField)
             {
@@ -392,41 +435,60 @@ namespace ZhuyinAutoFix
             // Backspace keeps buffer synced
             if (vk == Win32Ime.VK_BACK)
             {
+                if (_pendingTransitionChars.Count > 0)
+                    _pendingTransitionChars.RemoveAt(_pendingTransitionChars.Count - 1);
                 _engine.OnBackspace();
                 return CallNextHookEx(_kbHook, nCode, wParam, lParam);
             }
 
             bool capsLockOn = Win32Ime.IsCapsLockOn();
 
+            // Map virtual key directly to unshifted Daqian character
+            char mapped;
+            bool hasMapped = TryMapVkToDaqianChar(vk, out mapped);
+
             // CRITICAL: Only monitor when active IME is positively in English mode,
             // OR when ASUS Smart Input is active with CapsLock ON (verified: unlike MS Bopomofo,
             // ASUS Hybrid mode outputs raw uppercase English gibberish like "SU3" when CapsLock is ON!).
-            ImeState imeState = Win32Ime.GetForegroundImeState();
+            // Uses zero-blocking GetForegroundImeStateFast() so WH_KEYBOARD_LL NEVER stalls or gets unhooked!
+            ImeState imeState = Win32Ime.GetForegroundImeStateFast();
             bool asusCapsLockEnglish = capsLockOn && Win32Ime.IsAsusSmartInputActive();
             if (imeState != ImeState.EnglishMode && !asusCapsLockEnglish)
             {
+                // Right after opening/switching to a new window (e.g. Chrome/Antigravity), the Win11 tray UIA
+                // may take 80-300ms to update from the previous window's Chinese state to the new window's English state.
+                // Hold initial chars briefly so the first syllable isn't lost if the new window turns out to be English!
+                if (Win32Ime.IsTrayTransitionPending() && (nowUtc - _transitionStartUtc).TotalMilliseconds < 600)
+                {
+                    if (_pendingTransitionChars.Count < 16)
+                        _pendingTransitionChars.Add(Tuple.Create(hasMapped ? mapped : '\0', capsLockOn));
+                    return CallNextHookEx(_kbHook, nCode, wParam, lParam);
+                }
+
+                _pendingTransitionChars.Clear();
                 _engine.Reset();
                 return CallNextHookEx(_kbHook, nCode, wParam, lParam);
             }
 
-            // Shift-modified chars (intentional uppercase like 'I', 'Paul', or symbols like ':', '@', '_', '?'):
-            // Feed the actual shifted char so _inInvalidToken stays locked AND URL/email/code guards see ':', '@', '_'!
-            if (shiftDown)
+            // Replay any buffered chars captured during window-switch transition before feeding current char
+            DetectionResult result = null;
+            if (_pendingTransitionChars.Count > 0)
             {
-                char shifted = TryMapShiftedChar(vk);
-                _engine.FeedChar(shifted);
-                return CallNextHookEx(_kbHook, nCode, wParam, lParam);
+                for (int i = 0; i < _pendingTransitionChars.Count; i++)
+                {
+                    var item = _pendingTransitionChars[i];
+                    _engine.FeedChar(item.Item1, item.Item2);
+                }
+                _pendingTransitionChars.Clear();
             }
 
-            // Map virtual key directly to unshifted Daqian character
-            char mapped;
-            if (!TryMapVkToDaqianChar(vk, out mapped))
+            if (!hasMapped)
             {
                 _engine.FeedChar('\0');
                 return CallNextHookEx(_kbHook, nCode, wParam, lParam);
             }
 
-            DetectionResult result = _engine.FeedChar(mapped, capsLockOn);
+            result = _engine.FeedChar(mapped, capsLockOn);
             if (result != null && result.ShouldTrigger)
             {
                 // Trigger! Swallow THIS final keydown (and its matching keyup) so we only backspace (RawText.Length - 1) chars!
@@ -593,6 +655,25 @@ namespace ZhuyinAutoFix
                     SwitchMethod = switchMethod
                 });
             }
+        }
+
+        private void RefreshEnvCacheAsync(bool checkPassword)
+        {
+            if (Interlocked.CompareExchange(ref _envProbeInFlight, 1, 0) != 0) return;
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    if (checkPassword)
+                        _cachedIsPasswordField = Win32Ime.IsFocusedPasswordField();
+                    _cachedIsFullscreenD3D = Win32Ime.IsFullscreenAppActive();
+                }
+                catch { }
+                finally
+                {
+                    Interlocked.Exchange(ref _envProbeInFlight, 0);
+                }
+            });
         }
 
         private static bool IsModifierKey(ushort vk)

@@ -422,6 +422,15 @@ namespace ZhuyinAutoFix
 
             if (ch != '\0')
             {
+                // Non-URL sentence delimiter punctuation (e.g. '(', ')', '"', '!', '?') starts a clean token
+                // so typing "(su3cl3" or "!u.3" without a space is never permanently locked out.
+                // Guard: if current history already looks like a URL/path/code (e.g. "https://a.com?su3"), keep it locked!
+                if (IsSentenceDelimiterPunctuation(ch) && !LooksLikeUrlOrPathOrCode(_tokenHistory.ToString()))
+                {
+                    ResetSyllableBufferOnly();
+                    return null;
+                }
+
                 _tokenHistory.Append(ch);
                 if (_tokenHistory.Length > 48)
                     _tokenHistory.Remove(0, _tokenHistory.Length - 48);
@@ -638,6 +647,12 @@ namespace ZhuyinAutoFix
             ClearCurrentSyllable();
             _inInvalidToken = true;
             return null;
+        }
+
+        private static bool IsSentenceDelimiterPunctuation(char c)
+        {
+            return c == '(' || c == ')' || c == '[' || c == ']' ||
+                   c == '{' || c == '}' || c == '"' || c == '!' || c == '?';
         }
 
         private static bool IsLikelyEnglishWord(string word)
